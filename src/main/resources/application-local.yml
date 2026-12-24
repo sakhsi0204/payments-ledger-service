@@ -1,0 +1,4 @@
+# Development on a laptop: reads .env from the project folder.
+spring:
+  config:
+    import: "optional:file:.env[.properties]"

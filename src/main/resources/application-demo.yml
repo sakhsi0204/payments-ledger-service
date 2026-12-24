@@ -1,0 +1,3 @@
+# Live demo on Render, which chooses the port.
+server:
+  port: ${PORT:8080}

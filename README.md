@@ -6,7 +6,7 @@ It is one Java / Spring Boot application with a PostgreSQL database. Every money
 
 Correctness is **tested, not assumed**: the project includes a 1,000,000-transfer stress test, a crash-recovery test, a reconciliation job that checks the books, and a benchmark of two locking strategies.
 
-> **Status: not built yet.** This README describes the finished project and doubles as the guide for building it. Progress is tracked in the [Build log](#build-log); results tables stay empty until they are measured.
+> **Status: in progress.** The app starts, connects to PostgreSQL and has a health check; no money moves yet. This README describes the finished project and doubles as the guide for building it. Progress is tracked in the [Build log](#build-log); results tables stay empty until they are measured.
 
 ---
 
@@ -104,7 +104,7 @@ project2/
 │   ├── common/           # error format, configuration, request IDs
 │   └── demo/             # sample data for the live demo
 ├── src/main/resources/
-│   ├── application.yml   # plus one file per profile: local, test, demo
+│   ├── application.yml   # plus one file per profile: local, demo (test is in src/test)
 │   └── db/migration/     # Flyway SQL migrations
 ├── src/test/java/        # unit, integration, contract, random-sequence, stress tests
 ├── load-tests/           # k6 scripts
@@ -116,6 +116,7 @@ project2/
 ├── pom.xml               # Java dependencies and build
 ├── mvnw, .mvn/           # Maven wrapper, no Maven install needed
 ├── requirements.txt      # command-line tools to install (Homebrew)
+├── .gitleaks.toml        # secret scan settings
 ├── .env.example
 ├── LICENSE
 └── README.md
@@ -274,32 +275,41 @@ export TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE=/var/run/docker.sock
 
 ### Run
 
-*Planned: these commands work once the matching steps in the [Build log](#build-log) are done.*
-
 ```bash
-cp .env.example .env        # then set the passwords and keys
-docker compose up           # app, PostgreSQL, Kafka, Prometheus, Grafana
+cp .env.example .env            # first time only; then change the password
+docker compose up -d --wait     # PostgreSQL
+./mvnw spring-boot:run          # the app, on http://localhost:8080 (Ctrl+C to stop)
 ```
 
-Then open Swagger UI at http://localhost:8080/swagger-ui.
+Check it from another terminal: `curl localhost:8080/actuator/health` should report `"status":"UP"`.
+
+`docker compose down` stops the database and keeps its data; adding `-v` deletes the data too. PostgreSQL reads the password only when it first creates its data, so after changing `DB_PASSWORD`, run `docker compose down -v`.
+
+*Planned:* `docker compose up` will also start the app, Kafka, Prometheus and Grafana, and Swagger UI will be at http://localhost:8080/swagger-ui.
 
 ### Configuration (`.env`)
 
-Proposed names; keep this list matched to `.env.example`.
+The app uses the `local` profile and reads `.env` unless `SPRING_PROFILES_ACTIVE` says otherwise.
+
+Keep comments on their own lines: text after a value becomes part of it.
 
 ```ini
-SPRING_PROFILES_ACTIVE=local        # local / test / demo
+# In use now
 DB_URL=jdbc:postgresql://localhost:5432/ledger
 DB_USER=ledger
 DB_PASSWORD=change-me
-ADMIN_API_KEY=change-me             # first admin key; only its hash is stored
-DEMO_API_KEY=change-me              # client key for the sample accounts
 
-LEDGER_LOCKING_STRATEGY=row         # row / optimistic
-LEDGER_EVENT_PUBLISHER=kafka        # kafka / in-process (live demo)
+# Planned; each is added to .env.example in the step that needs it
+# First admin key (only its hash is stored), and the client key for the sample accounts
+ADMIN_API_KEY=change-me
+DEMO_API_KEY=change-me
+# row or optimistic
+LEDGER_LOCKING_STRATEGY=row
+# kafka, or in-process for the live demo
+LEDGER_EVENT_PUBLISHER=kafka
 KAFKA_BOOTSTRAP_SERVERS=localhost:9092
-
-LEDGER_MAX_TRANSFER_PAISE=100000000 # ₹10,00,000
+# 100000000 paise = ₹10,00,000
+LEDGER_MAX_TRANSFER_PAISE=100000000
 LEDGER_HOLD_EXPIRY_DAYS=7
 LEDGER_RATE_LIMIT_PER_MINUTE=100
 ```
@@ -356,6 +366,13 @@ The Grafana dashboard loads automatically in Docker Compose and turns red when r
 ---
 
 ## Testing
+
+```bash
+./mvnw test      # unit tests: fast, no Docker needed
+./mvnw verify    # everything: unit tests, then integration tests on real containers
+```
+
+Unit test classes end in `Test`, integration tests in `IT`. The coverage report is written to `target/site/jacoco/index.html`.
 
 | Test type | Tools | What it proves |
 |---|---|---|
@@ -427,12 +444,12 @@ These apply to the finished design.
 
 ## Build log
 
-Work from top to bottom. A step is done when its "Done when" check passes **and** its tests run in CI. Then mark it ✅ and note anything learned, as well as any change to the sections above. The whole project is planned at about 5 weeks of part-time work.
+Work from top to bottom. A step is done when its "Done when" check passes **and** its tests run in CI. Every step adds its own tests, and all tests from earlier steps must still pass: run `./mvnw verify` before finishing. Then mark it ✅ and note anything learned, as well as any change to the sections above. The whole project is planned at about 5 weeks of part-time work.
 
 | # | Component | Done when | Status |
 |---|---|---|---|
 | | **Week 1: ledger core** | | |
-| 1 | Project setup: Spring Boot app class, profiles, Docker Compose with PostgreSQL, `.gitignore`, `.env.example`, CI with secret scanning, Dependabot | The app starts, `/actuator/health` is up, CI is green | ⬜ To do |
+| 1 | Project setup: Spring Boot app class, profiles, Docker Compose with PostgreSQL, `.gitignore`, `.env.example`, CI with secret scanning, Dependabot | The app starts, `/actuator/health` is up, CI is green | 🟡 Built, 11 tests pass; waiting for the first CI run on GitHub |
 | 2 | Flyway schema for the core tables, and the External funding account | Migrations run on an empty database in Testcontainers | ⬜ To do |
 | 3 | Accounts, deposits and transfers with row locking; the outbox row is saved in the same transaction | Invariants 1–5 and 7 have passing tests; opposite transfers don't deadlock | ⬜ To do |
 | 4 | Validation, error format and Swagger UI | Contract tests cover every endpoint and error code so far | ⬜ To do |

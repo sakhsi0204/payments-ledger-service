@@ -1,0 +1,25 @@
+# Settings shared by every profile. Secrets come only from environment variables.
+spring:
+  application:
+    name: payments-ledger
+  profiles:
+    default: local
+  # No built-in user with a generated password; API keys arrive in build step 5.
+  autoconfigure:
+    exclude: org.springframework.boot.security.autoconfigure.UserDetailsServiceAutoConfiguration
+  datasource:
+    url: ${DB_URL}
+    username: ${DB_USER}
+    password: ${DB_PASSWORD}
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate   # Flyway owns the schema; Hibernate only checks it
+    properties:
+      hibernate.jdbc.time_zone: UTC
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health, prometheus

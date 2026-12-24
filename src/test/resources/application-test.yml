@@ -1,0 +1,5 @@
+# Automated tests. The database address comes from Testcontainers, never from .env.
+logging:
+  level:
+    root: warn
+    com.sakshigautam.ledger: info
