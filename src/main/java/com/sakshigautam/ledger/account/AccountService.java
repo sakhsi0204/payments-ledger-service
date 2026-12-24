@@ -1,5 +1,9 @@
 package com.sakshigautam.ledger.account;
 
+import com.sakshigautam.ledger.common.ErrorCode;
+import com.sakshigautam.ledger.common.LedgerException;
+import com.sakshigautam.ledger.security.CurrentClient;
+import java.util.Collection;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Consumer;
@@ -18,13 +22,24 @@ public class AccountService {
     }
 
     @Transactional
-    public Account create(UUID ownerClientId, String name) {
-        return accounts.save(Account.customer(ownerClientId, name));
+    public Account create(CurrentClient owner, String name) {
+        return accounts.save(Account.customer(owner.id(), name));
+    }
+
+    /** Clients see only their own accounts; admins see every customer account. */
+    @Transactional(readOnly = true)
+    public Account get(CurrentClient client, UUID id) {
+        Account account = accounts.findById(id).filter(Account::isCustomer)
+                .orElseThrow(() -> AccountLocks.notFound(id));
+        if (!client.isAdmin() && !account.isOwnedBy(client)) {
+            throw new LedgerException(ErrorCode.FORBIDDEN, "Account " + id + " belongs to another client");
+        }
+        return account;
     }
 
     @Transactional(readOnly = true)
-    public Account get(UUID id) {
-        return accounts.findById(id).filter(Account::isCustomer).orElseThrow(() -> AccountLocks.notFound(id));
+    public boolean ownsAny(CurrentClient client, Collection<UUID> ids) {
+        return accounts.existsByIdInAndOwnerClientId(ids, client.id());
     }
 
     @Transactional

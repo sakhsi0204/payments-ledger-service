@@ -4,7 +4,7 @@ spring:
     name: payments-ledger
   profiles:
     default: local
-  # No built-in user with a generated password; API keys arrive in build step 5.
+  # No built-in user with a generated password; clients sign in with API keys.
   autoconfigure:
     exclude: org.springframework.boot.security.autoconfigure.UserDetailsServiceAutoConfiguration
   datasource:
@@ -17,13 +17,18 @@ spring:
       ddl-auto: validate   # Flyway owns the schema; Hibernate only checks it
     properties:
       hibernate.jdbc.time_zone: UTC
-  mvc:
-    problemdetails:
-      enabled: true
   jackson:
     deserialization:
       accept-float-as-int: false        # refuse 10.5 paise instead of cutting it to 10
       fail-on-unknown-properties: true
+
+springdoc:
+  swagger-ui:
+    path: /swagger-ui
+  default-produces-media-type: application/json
+  default-consumes-media-type: application/json
+  paths-to-match: /api/**
+  override-with-generic-response: false   # errors are documented with @FailsWith
 
 ledger:
   max-transfer-paise: ${LEDGER_MAX_TRANSFER_PAISE:100000000}   # ₹10,00,000

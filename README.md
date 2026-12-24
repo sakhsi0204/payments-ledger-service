@@ -6,7 +6,7 @@ It is one Java / Spring Boot application with a PostgreSQL database. Every money
 
 Correctness is **tested, not assumed**: the project includes a 1,000,000-transfer stress test, a crash-recovery test, a reconciliation job that checks the books, and a benchmark of two locking strategies.
 
-> **Status: in progress.** Accounts, deposits and transfers work, with row locking and an outbox event for each movement. Until API keys arrive (step 5), the API is open in the `local` profile, on this computer only, and closed in every other profile. This README describes the finished project and doubles as the guide for building it. Progress is tracked in the [Build log](#build-log); results tables stay empty until they are measured.
+> **Status: in progress.** Accounts, deposits and transfers work, with row locking and an outbox event for each movement, and can be tried in Swagger UI. Every request needs an API key, and clients can use only their own accounts. This README describes the finished project and doubles as the guide for building it. Progress is tracked in the [Build log](#build-log); results tables stay empty until they are measured.
 
 ---
 
@@ -204,8 +204,9 @@ Each one needs an automated test that proves it.
 
 ### Security
 
-- API keys are stored only as SHA-256 hashes. The first admin key is created at startup from `ADMIN_API_KEY`; the sample-data seeder creates the demo client key.
-- Clients see and use only their own accounts.
+- API keys are stored only as SHA-256 hashes. The admin and demo client keys come from `ADMIN_API_KEY` and `DEMO_API_KEY` at startup; changing one and restarting replaces that key.
+- Clients see and use only their own accounts. Both sides of a transfer can view it.
+- Admins can view every customer account and transfer, but can't send money from an account they don't own.
 - The default limit is 100 requests per minute per key; over it, the API returns 429 with `Retry-After`.
 - Every request body is validated, and unknown fields are rejected.
 - Secrets come only from environment variables. `.env` is never committed, and the admin key is never published.
@@ -219,12 +220,12 @@ REST over JSON under `/api/v1`, with interactive docs at `/swagger-ui`. Every AP
 | Method | Path | Purpose | Role |
 |---|---|---|---|
 | POST | `/accounts` | Create an account | Client |
-| GET | `/accounts/{id}` | Details, balance and available balance | Client (own) |
+| GET | `/accounts/{id}` | Details, balance and available balance | Client (own), Admin |
 | GET | `/accounts/{id}/statement?cursor=&limit=&from=&to=` | Paginated entries with running balance | Client (own) |
 | POST | `/accounts/{id}/freeze`, `/unfreeze`, `/close` | Change account status | Admin |
 | POST | `/deposits` | Add money from External funding | Admin |
 | POST | `/transfers` | Move money between two accounts | Client |
-| GET | `/transfers/{id}` | A transfer and its entries | Client (own) |
+| GET | `/transfers/{id}` | A transfer and its entries | Client (own), Admin |
 | POST | `/transfers/{id}/reverse` | Reverse a transfer | Admin |
 | POST | `/holds` | Reserve money | Client |
 | POST | `/holds/{id}/capture` | Charge all or part of a hold | Client |
@@ -238,18 +239,34 @@ REST over JSON under `/api/v1`, with interactive docs at `/swagger-ui`. Every AP
 
 | HTTP | Code | When |
 |---|---|---|
-| 400 | `VALIDATION_FAILED` | Missing field or `Idempotency-Key`, amount not positive, same account on both sides |
+| 400 | `VALIDATION_FAILED` | Missing, unknown or invalid field, missing `Idempotency-Key`, amount not positive whole paise or over the limit, same account on both sides |
 | 401 | `UNAUTHENTICATED` | Missing or unknown API key |
 | 403 | `FORBIDDEN` | Account belongs to another client, or admin route |
-| 404 | `NOT_FOUND` | Unknown account, transfer or hold |
+| 404 | `NOT_FOUND` | Unknown account, transfer, hold or address |
+| 405 | `METHOD_NOT_ALLOWED` | The address exists, but not for this HTTP method |
+| 406 | `NOT_ACCEPTABLE` | The client asked for a format other than JSON |
 | 409 | `IDEMPOTENCY_KEY_REUSED` | Same key sent with a different request body |
 | 409 | `ALREADY_REVERSED` | Transfer was already reversed |
 | 409 | `BALANCE_NOT_ZERO` | Closing an account that still has money |
 | 409 | `CONCURRENT_UPDATE` | Optimistic locking ran out of retries; safe to send again with the same key |
+| 415 | `UNSUPPORTED_MEDIA_TYPE` | The request body isn't sent as JSON |
 | 422 | `INSUFFICIENT_FUNDS` | Available balance too low |
 | 422 | `ACCOUNT_NOT_ACTIVE` | Account is frozen or closed |
 | 422 | `HOLD_NOT_ACTIVE` | Hold already captured, released or expired |
 | 429 | `RATE_LIMITED` | Too many requests for this API key |
+| 500 | `INTERNAL_ERROR` | A bug on our side; the details are only in the logs |
+
+When fields are at fault, `errors` lists each one:
+
+```json
+{
+  "title": "Bad Request",
+  "status": 400,
+  "detail": "Some fields are not valid",
+  "code": "VALIDATION_FAILED",
+  "errors": [{ "field": "amountPaise", "message": "must be greater than 0" }]
+}
+```
 
 ---
 
@@ -284,16 +301,20 @@ export TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE=/var/run/docker.sock
 ### Run
 
 ```bash
-cp .env.example .env            # first time only; then change the password
+# First time only: create .env, with two random API keys
+cp .env.example .env
+sed -i '' "s/^ADMIN_API_KEY=.*/ADMIN_API_KEY=$(openssl rand -hex 32)/" .env
+sed -i '' "s/^DEMO_API_KEY=.*/DEMO_API_KEY=$(openssl rand -hex 32)/" .env
+
 docker compose up -d --wait     # PostgreSQL
 ./mvnw spring-boot:run          # the app, on http://localhost:8080 (Ctrl+C to stop)
 ```
 
-Check it from another terminal: `curl localhost:8080/actuator/health` should report `"status":"UP"`.
+Check it from another terminal: `curl localhost:8080/actuator/health` should report `"status":"UP"`. Then open Swagger UI at http://localhost:8080/swagger-ui to try the API in the browser: click **Authorize** and paste a key from `.env`.
 
 `docker compose down` stops the database and keeps its data; adding `-v` deletes the data too. PostgreSQL reads the password only when it first creates its data, so after changing `DB_PASSWORD`, run `docker compose down -v`.
 
-*Planned:* `docker compose up` will also start the app, Kafka, Prometheus and Grafana, and Swagger UI will be at http://localhost:8080/swagger-ui.
+*Planned:* `docker compose up` will also start the app, Kafka, Prometheus and Grafana.
 
 ### Configuration (`.env`)
 
@@ -306,14 +327,14 @@ Keep comments on their own lines: text after a value becomes part of it.
 DB_URL=jdbc:postgresql://localhost:5432/ledger
 DB_USER=ledger
 DB_PASSWORD=change-me
+# At least 32 characters each; create with: openssl rand -hex 32
+ADMIN_API_KEY=
+DEMO_API_KEY=
 
 # Optional: the largest transfer; 100000000 paise = ₹10,00,000
 LEDGER_MAX_TRANSFER_PAISE=100000000
 
 # Planned; each is added to .env.example in the step that needs it
-# First admin key (only its hash is stored), and the client key for the sample accounts
-ADMIN_API_KEY=change-me
-DEMO_API_KEY=change-me
 # row or optimistic
 LEDGER_LOCKING_STRATEGY=row
 # kafka, or in-process for the live demo
@@ -330,6 +351,8 @@ LEDGER_RATE_LIMIT_PER_MINUTE=100
 ### Make a transfer
 
 ```bash
+API_KEY=$(grep ^DEMO_API_KEY= .env | cut -d= -f2)
+
 curl -X POST http://localhost:8080/api/v1/transfers \
   -H "X-API-Key: $API_KEY" \
   -H "Idempotency-Key: 7f3c2a10-9b1e-4c55-8d0a-2e6f1b4c9d21" \
@@ -460,10 +483,10 @@ Work from top to bottom. A step is done when its "Done when" check passes **and*
 | | **Week 1: ledger core** | | |
 | 1 | Project setup: Spring Boot app class, profiles, Docker Compose with PostgreSQL, `.gitignore`, `.env.example`, CI with secret scanning | The app starts, `/actuator/health` is up, CI is green | ✅ Done: 11 tests; CI green |
 | 2 | Flyway schema for the core tables, and the External funding account | Migrations run on an empty database in Testcontainers | ✅ Done: 33 tests in total; CI green. Added `transaction_id` to `outbox_events`, so the database can refuse a second event |
-| 3 | Accounts, deposits and transfers with row locking; the outbox row is saved in the same transaction | Invariants 1–5 and 7 have passing tests; opposite transfers don't deadlock | 🟡 Built, 64 tests pass in total; waiting for CI. The concurrency tests were checked by breaking the locking on purpose: they fail without the row lock, and deadlock when accounts are locked in the wrong order |
-| 4 | Validation, error format and Swagger UI | Contract tests cover every endpoint and error code so far | ⬜ To do |
+| 3 | Accounts, deposits and transfers with row locking; the outbox row is saved in the same transaction | Invariants 1–5 and 7 have passing tests; opposite transfers don't deadlock | ✅ Done: 64 tests in total; CI green. The concurrency tests were checked by breaking the locking on purpose: they fail without the row lock, and deadlock when accounts are locked in the wrong order |
+| 4 | Validation, error format and Swagger UI | Contract tests cover every endpoint and error code so far | 🟡 Built, 105 tests pass in total; waiting for CI |
 | | **Week 2: safe requests and features** | | |
-| 5 | API keys, roles and account ownership; first admin key from `ADMIN_API_KEY`; remove the temporary `LocalAccessConfig` | A client can't see or use another client's account or an admin route | ⬜ To do |
+| 5 | API keys, roles and account ownership; first admin key from `ADMIN_API_KEY`; remove the temporary `LocalAccessConfig` | A client can't see or use another client's account or an admin route | 🟡 Built, 124 tests pass in total; waiting for CI |
 | 6 | Idempotent requests | 10 parallel copies of a request move money once; a changed body returns 409 | ⬜ To do |
 | 7 | Holds with a destination account: create, capture, release, expiry job | Held money can't be spent; a partial capture releases the rest | ⬜ To do |
 | 8 | Reversals | A second reversal is refused, as is one the receiver can't cover or that involves a frozen account | ⬜ To do |

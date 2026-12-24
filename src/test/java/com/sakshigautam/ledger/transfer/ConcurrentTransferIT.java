@@ -82,7 +82,7 @@ class ConcurrentTransferIT {
 
     private boolean transfer(UUID from, UUID to, long amount) {
         try {
-            transfers.transfer(from, to, amount, null);
+            transfers.transfer(ledger.customer.client(), from, to, amount, null);
             return true;
         } catch (LedgerException exception) {
             assertThat(exception.code()).isEqualTo(ErrorCode.INSUFFICIENT_FUNDS);

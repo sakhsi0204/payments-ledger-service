@@ -3,6 +3,9 @@ package com.sakshigautam.ledger;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.sakshigautam.ledger.account.AccountService;
+import com.sakshigautam.ledger.security.ApiKeys;
+import com.sakshigautam.ledger.security.ClientRole;
+import com.sakshigautam.ledger.security.CurrentClient;
 import com.sakshigautam.ledger.transfer.TransferService;
 import java.util.UUID;
 import org.springframework.boot.test.context.TestComponent;
@@ -12,25 +15,42 @@ import org.springframework.jdbc.core.JdbcTemplate;
 @TestComponent
 public class LedgerFixture {
 
+    public record Signed(CurrentClient client, String key) {
+    }
+
+    /** Owns every account made by {@link #accountWith}. */
+    public final Signed customer;
+    public final Signed admin;
+
+    private final ApiKeys keys;
     private final JdbcTemplate jdbc;
     private final AccountService accounts;
     private final TransferService transfers;
 
-    LedgerFixture(JdbcTemplate jdbc, AccountService accounts, TransferService transfers) {
+    LedgerFixture(ApiKeys keys, JdbcTemplate jdbc, AccountService accounts, TransferService transfers) {
         this.jdbc = jdbc;
         this.accounts = accounts;
         this.transfers = transfers;
+        this.keys = keys;
+        this.customer = newClient(ClientRole.CLIENT);
+        this.admin = newClient(ClientRole.ADMIN);
     }
 
-    public UUID client() {
-        UUID id = UUID.randomUUID();
-        jdbc.update("insert into api_clients (id, name, key_hash, role) values (?, 'Test', ?, 'CLIENT')",
-                id, (UUID.randomUUID().toString() + UUID.randomUUID()).replace("-", ""));
-        return id;
+    /** A new client that can sign in with the returned key. */
+    public Signed newClient(ClientRole role) {
+        Signed signed = new Signed(new CurrentClient(UUID.randomUUID(), role), UUID.randomUUID() + "-test");
+        keys.save(signed.client(), "Test", signed.key());
+        return signed;
     }
 
+    /** The key that suits an endpoint: the admin's for admin endpoints, otherwise the customer's. */
+    public String keyFor(String path) {
+        return path.matches("/deposits|/accounts/[^/]+/(freeze|unfreeze|close)") ? admin.key() : customer.key();
+    }
+
+    /** An account of {@link #customer}. */
     public UUID accountWith(long paise) {
-        UUID id = accounts.create(client(), "Test account").getId();
+        UUID id = accounts.create(customer.client(), "Test account").getId();
         if (paise > 0) {
             transfers.deposit(id, paise, null);
         }

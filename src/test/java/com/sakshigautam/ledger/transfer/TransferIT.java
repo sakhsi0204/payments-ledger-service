@@ -68,13 +68,13 @@ class TransferIT {
         UUID from = ledger.accountWith(1_000);
         UUID to = ledger.accountWith(0);
 
-        PostedTransaction posted = transfers.transfer(from, to, 300, "rent");
+        PostedTransaction posted = transfers.transfer(ledger.customer.client(), from, to, 300, "rent");
 
         assertThat(posted.lines()).containsExactly(
                 new PostedTransaction.Line(from, -300), new PostedTransaction.Line(to, 300));
         assertThat(ledger.balance(from)).isEqualTo(700);
         assertThat(ledger.balance(to)).isEqualTo(300);
-        assertThat(transfers.getTransfer(posted.id())).isEqualTo(posted);
+        assertThat(transfers.getTransfer(ledger.customer.client(), posted.id())).isEqualTo(posted);
     }
 
     @Test
@@ -82,7 +82,7 @@ class TransferIT {
         UUID from = ledger.accountWith(1_000);
         UUID to = ledger.accountWith(0);
 
-        UUID id = transfers.transfer(from, to, 300, null).id();
+        UUID id = transfers.transfer(ledger.customer.client(), from, to, 300, null).id();
 
         Map<String, Object> event = jdbc.queryForMap("""
                 select event_type, aggregate_id, published_at, attempts,
@@ -104,10 +104,10 @@ class TransferIT {
         UUID frozen = ledger.accountWith(100);
         accounts.freeze(frozen);
 
-        leavesNoTrace(() -> refused(ErrorCode.INSUFFICIENT_FUNDS, () -> transfers.transfer(from, to, 101, null)));
-        leavesNoTrace(() -> refused(ErrorCode.ACCOUNT_NOT_ACTIVE, () -> transfers.transfer(from, frozen, 1, null)));
-        leavesNoTrace(() -> refused(ErrorCode.ACCOUNT_NOT_ACTIVE, () -> transfers.transfer(frozen, to, 1, null)));
-        leavesNoTrace(() -> refused(ErrorCode.NOT_FOUND, () -> transfers.transfer(from, UUID.randomUUID(), 1, null)));
+        leavesNoTrace(() -> refused(ErrorCode.INSUFFICIENT_FUNDS, () -> transfers.transfer(ledger.customer.client(), from, to, 101, null)));
+        leavesNoTrace(() -> refused(ErrorCode.ACCOUNT_NOT_ACTIVE, () -> transfers.transfer(ledger.customer.client(), from, frozen, 1, null)));
+        leavesNoTrace(() -> refused(ErrorCode.ACCOUNT_NOT_ACTIVE, () -> transfers.transfer(ledger.customer.client(), frozen, to, 1, null)));
+        leavesNoTrace(() -> refused(ErrorCode.NOT_FOUND, () -> transfers.transfer(ledger.customer.client(), from, UUID.randomUUID(), 1, null)));
 
         assertThat(ledger.balance(from)).isEqualTo(100);
         assertThat(ledger.balance(to)).isZero();
@@ -116,10 +116,10 @@ class TransferIT {
     @Test
     void customersCannotTouchExternalFunding() {
         UUID account = ledger.accountWith(100);
-        refused(ErrorCode.NOT_FOUND, () -> transfers.transfer(Account.EXTERNAL_FUNDING, account, 1, null));
-        refused(ErrorCode.NOT_FOUND, () -> transfers.transfer(account, Account.EXTERNAL_FUNDING, 1, null));
+        refused(ErrorCode.NOT_FOUND, () -> transfers.transfer(ledger.customer.client(), Account.EXTERNAL_FUNDING, account, 1, null));
+        refused(ErrorCode.NOT_FOUND, () -> transfers.transfer(ledger.customer.client(), account, Account.EXTERNAL_FUNDING, 1, null));
         refused(ErrorCode.NOT_FOUND, () -> accounts.freeze(Account.EXTERNAL_FUNDING));
-        refused(ErrorCode.NOT_FOUND, () -> accounts.get(Account.EXTERNAL_FUNDING));
+        refused(ErrorCode.NOT_FOUND, () -> accounts.get(ledger.admin.client(), Account.EXTERNAL_FUNDING));
     }
 
     @Test
@@ -128,7 +128,7 @@ class TransferIT {
         UUID to = ledger.accountWith(0);
 
         leavesNoTrace(() -> assertThatThrownBy(() -> inTransaction.executeWithoutResult(status -> {
-            transfers.transfer(from, to, 40, null);
+            transfers.transfer(ledger.customer.client(), from, to, 40, null);
             throw new IllegalStateException("crash");
         })).hasMessage("crash"));
 

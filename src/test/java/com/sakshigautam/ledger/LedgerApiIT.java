@@ -1,22 +1,18 @@
 package com.sakshigautam.ledger;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
 
 import com.jayway.jsonpath.JsonPath;
-import com.sakshigautam.ledger.security.CurrentClient;
-import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.MediaType;
-import org.springframework.security.authentication.TestingAuthenticationToken;
 import org.springframework.test.web.servlet.assertj.MockMvcTester;
 import org.springframework.test.web.servlet.assertj.MvcTestResult;
 
-/** The API from request to database. Signs in directly, because API keys arrive in build step 5. */
+/** The API from request to database. */
 @IntegrationTest
 class LedgerApiIT {
 
@@ -74,16 +70,14 @@ class LedgerApiIT {
     }
 
     private MvcTestResult post(String path, String json) {
-        return mvc.post().uri("/api/v1" + path).with(authentication(signedIn()))
+        return mvc.post().uri("/api/v1" + path)
+                .header("X-API-Key", ledger.keyFor(path))
                 .contentType(MediaType.APPLICATION_JSON).content(json).exchange();
     }
 
     private MvcTestResult get(String path) {
-        return mvc.get().uri("/api/v1" + path).with(authentication(signedIn())).exchange();
-    }
-
-    private TestingAuthenticationToken signedIn() {
-        return new TestingAuthenticationToken(new CurrentClient(ledger.client()), null, List.of());
+        return mvc.get().uri("/api/v1" + path)
+                .header("X-API-Key", ledger.keyFor(path)).exchange();
     }
 
     private static String transferBody(Object from, Object to, String amount) {

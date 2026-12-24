@@ -1,5 +1,6 @@
 package com.sakshigautam.ledger.posting;
 
+import io.swagger.v3.oas.annotations.media.Schema;
 import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
@@ -7,6 +8,7 @@ import java.util.UUID;
 /** A money movement as it was written to the ledger. */
 public record PostedTransaction(UUID id, Instant createdAt, List<Line> lines) {
 
+    @Schema(name = "Entry")
     public record Line(UUID accountId, long amountPaise) {
     }
 

@@ -2,6 +2,7 @@ package com.sakshigautam.ledger.account;
 
 import com.sakshigautam.ledger.common.ErrorCode;
 import com.sakshigautam.ledger.common.LedgerException;
+import com.sakshigautam.ledger.security.CurrentClient;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
 import jakarta.persistence.Enumerated;
@@ -100,6 +101,10 @@ public class Account {
         if (status == AccountStatus.CLOSED) {
             throw new LedgerException(ErrorCode.ACCOUNT_NOT_ACTIVE, "Account " + id + " is closed");
         }
+    }
+
+    public boolean isOwnedBy(CurrentClient client) {
+        return client.id().equals(ownerClientId);
     }
 
     public boolean isCustomer() {

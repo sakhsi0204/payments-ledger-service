@@ -10,6 +10,8 @@ import org.springframework.data.jpa.repository.Query;
 
 interface AccountRepository extends JpaRepository<Account, UUID> {
 
+    boolean existsByIdInAndOwnerClientId(Collection<UUID> ids, UUID ownerClientId);
+
     /** Row-locks the accounts, always in ascending ID order, until the transaction ends. */
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select a from Account a where a.id in :ids order by a.id")
