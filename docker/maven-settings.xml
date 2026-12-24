@@ -1,0 +1,11 @@
+<!-- Google's copy of Maven Central. The original refuses requests from servers that many people
+     share, such as Render's, once they have made too many. -->
+<settings>
+  <mirrors>
+    <mirror>
+      <id>google-maven-central</id>
+      <mirrorOf>central</mirrorOf>
+      <url>https://maven-central.storage-download.googleapis.com/maven2/</url>
+    </mirror>
+  </mirrors>
+</settings>

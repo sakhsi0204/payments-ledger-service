@@ -114,7 +114,7 @@ project2/
 ├── .github/workflows/    # CI, plus a manual stress/load workflow
 ├── docker-compose.yml    # PostgreSQL, Kafka, Prometheus, Grafana
 ├── Dockerfile            # the app, for the live demo
-├── docker/               # script that fills the start-up cache while the image is built
+├── docker/               # used while the image is built: download settings, start-up cache
 ├── render.yaml           # settings of the live demo on Render
 ├── pom.xml               # Java dependencies and build
 ├── mvnw, .mvn/           # Maven wrapper, no Maven install needed

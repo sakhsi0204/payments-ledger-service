@@ -1,6 +1,9 @@
 # Builds the app, starts it once to fill Java's start-up cache, and copies the result into a small image.
 FROM eclipse-temurin:25-jdk AS build
 WORKDIR /build
+# Downloads from Google's copy of Maven Central; see maven-settings.xml. The first line is for Maven itself.
+ENV MVNW_REPOURL=https://maven-central.storage-download.googleapis.com/maven2
+COPY docker/maven-settings.xml /root/.m2/settings.xml
 COPY .mvn .mvn
 COPY mvnw pom.xml ./
 RUN ./mvnw -B -ntp -q dependency:go-offline
