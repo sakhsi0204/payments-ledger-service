@@ -18,8 +18,8 @@ import org.springframework.security.web.firewall.RequestRejectedHandler;
 import org.springframework.web.servlet.HandlerExceptionResolver;
 
 /**
- * Who may call what. Everything is closed by default; only the health check and the API docs are
- * public. Whether a client owns an account is checked in the services, which load the account.
+ * Who may call what. Everything is closed by default; only the health check, the front page and
+ * the API docs are public. Whether a client owns an account is checked in the services, which load the account.
  */
 @Configuration(proxyBeanMethods = false)
 public class SecurityConfig {
@@ -34,6 +34,7 @@ public class SecurityConfig {
                         // Lets Spring show the real error instead of replacing it with a 401.
                         .dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
                         .requestMatchers("/actuator/health").permitAll()
+                        .requestMatchers(HttpMethod.GET, "/", "/index.html", "/console/**").permitAll()
                         .requestMatchers("/swagger-ui", "/swagger-ui/**", "/v3/api-docs", "/v3/api-docs/**").permitAll()
                         .requestMatchers(HttpMethod.POST, "/api/v1/deposits", "/api/v1/accounts/*/freeze",
                                 "/api/v1/accounts/*/unfreeze", "/api/v1/accounts/*/close",

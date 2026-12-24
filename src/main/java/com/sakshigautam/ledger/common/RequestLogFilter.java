@@ -45,7 +45,7 @@ public class RequestLogFilter extends OncePerRequestFilter {
             status = response.getStatus();
         } finally {
             // Health checks and metrics are fetched every few seconds and would drown out the rest.
-            if (!request.getRequestURI().startsWith("/actuator/")) {
+            if (!request.getRequestURI().startsWith("/actuator/") && !request.getRequestURI().equals("/console/metrics")) {
                 // Without the query string or the body, and never the API key.
                 log.info("{} {} -> {} in {} ms", request.getMethod(), request.getRequestURI(), status,
                         (System.nanoTime() - start) / 1_000_000);

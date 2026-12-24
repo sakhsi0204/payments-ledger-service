@@ -72,12 +72,24 @@ ledger:
   rate-limit-per-minute: ${LEDGER_RATE_LIMIT_PER_MINUTE:100}   # for each API key
   event-publisher: ${LEDGER_EVENT_PUBLISHER:kafka}   # kafka or in-process
   outbox-poll: 200ms
+  public-metrics: ${LEDGER_PUBLIC_METRICS:false}   # show the app's totals and speed on the front page, to anyone
+  grafana-url: ${LEDGER_GRAFANA_URL:}              # where the front page's Grafana link goes; empty for no link
 
 management:
   endpoints:
     web:
       exposure:
         include: health, prometheus
+  # Sends the metrics to a hosted Grafana, where no Prometheus can come and read them. Off without an address.
+  otlp:
+    metrics:
+      export:
+        enabled: ${GRAFANA_OTLP_ENABLED:false}
+        url: ${GRAFANA_OTLP_URL:http://localhost:4318/v1/metrics}
+        headers:
+          Authorization: ${GRAFANA_OTLP_AUTH:}
+        step: 15s
+        base-time-unit: seconds   # the same metric names as in Prometheus
 
 logging:
   structured:

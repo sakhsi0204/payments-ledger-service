@@ -1,0 +1,20 @@
+// What each error code means and what to do about it. A test checks that no code of the app is missing.
+export const ERRORS = {
+  VALIDATION_FAILED: [400, 'A field, parameter or header is missing or not valid. "errors" names each one.'],
+  UNAUTHENTICATED: [401, 'The API key is missing or unknown.'],
+  FORBIDDEN: [403, 'The key is valid but not allowed to do this: another client’s account, or an admin action.'],
+  NOT_FOUND: [404, 'There is nothing with this ID, or at this address.'],
+  METHOD_NOT_ALLOWED: [405, 'The address exists, but not for this HTTP method.'],
+  NOT_ACCEPTABLE: [406, 'Only JSON can be returned; check the Accept header.'],
+  IDEMPOTENCY_KEY_REUSED: [409, 'This Idempotency-Key was already used for a different request. Use a new key.'],
+  ALREADY_REVERSED: [409, 'A transfer can be reversed only once.'],
+  BALANCE_NOT_ZERO: [409, 'Only an empty account can be closed.'],
+  CONCURRENT_UPDATE: [409, 'Other requests kept changing the account. Nothing was saved: send the same request again.'],
+  REQUEST_TOO_LARGE: [413, 'The body is over 64 KB.'],
+  UNSUPPORTED_MEDIA_TYPE: [415, 'Send the body as application/json.'],
+  INSUFFICIENT_FUNDS: [422, 'The sender doesn’t have this much available. Held money doesn’t count.'],
+  ACCOUNT_NOT_ACTIVE: [422, 'An account involved is frozen or closed.'],
+  HOLD_NOT_ACTIVE: [422, 'The hold was already captured or released, or it expired.'],
+  RATE_LIMITED: [429, 'Too many requests with this key. Wait for the seconds in Retry-After.'],
+  INTERNAL_ERROR: [500, 'A fault on the server. Quote the X-Request-Id header to find it in the logs.'],
+};

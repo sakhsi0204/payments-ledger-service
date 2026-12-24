@@ -36,7 +36,7 @@ class SecurityConfigTest {
     ApiKeys keys;
 
     @ParameterizedTest
-    @ValueSource(strings = {"/", "/api/v1/accounts", "/actuator", "/actuator/env", "/actuator/prometheus"})
+    @ValueSource(strings = {"/api/v1/accounts", "/anything-else", "/actuator", "/actuator/env", "/actuator/prometheus"})
     void refusesRequestsWithoutCredentials(String path) {
         assertThat(mvc.get().uri(path)).hasStatus(HttpStatus.UNAUTHORIZED);
     }

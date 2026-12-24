@@ -8,3 +8,5 @@ logging:
 ledger:
   outbox-poll: 1h
   rate-limit-per-minute: 10000000   # the tests are far too fast for the real limit
+  public-metrics: true
+  grafana-url: https://grafana.example/ledger

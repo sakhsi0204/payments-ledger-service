@@ -16,6 +16,7 @@ spring:
 ledger:
   event-publisher: in-process            # no Kafka here
   outbox-poll: 1s                        # the free server is small
+  public-metrics: true
 
 springdoc:
   pre-loading-enabled: true              # prepare the docs during start-up, not when the first visitor asks

@@ -25,9 +25,9 @@ Correctness is **tested, not assumed**: the project includes a 1,000,000-transfe
 - **Two locking strategies:** row locking or optimistic locking, chosen by one setting so both can be benchmarked.
 - **Security:** hashed API keys, client and admin roles, and a rate limit per key.
 - **Monitoring:** Prometheus metrics, a Grafana dashboard and structured JSON logs.
-- **[Live demo](https://payments-ledger-q2kd.onrender.com/swagger-ui):** Swagger UI with a public demo key and sample data. The first visit can take a minute or more, because the free server sleeps when nobody uses it.
+- **[Live demo](https://payments-ledger-q2kd.onrender.com):** send pretend money and follow it through the ledger, watch live charts, and try every endpoint. The demo key is already filled in. The first visit can take a minute or more, because the free server sleeps when nobody uses it.
 
-**Out of scope:** real money, UPI or bank integration; KYC, sign-up and passwords; multiple currencies; a full web frontend (Swagger UI is the interface); microservices; a mobile app.
+**Out of scope:** real money, UPI or bank integration; KYC, sign-up and passwords; multiple currencies; a full web frontend (one page shows the book and documents the API); microservices; a mobile app.
 
 ---
 
@@ -35,7 +35,7 @@ Correctness is **tested, not assumed**: the project includes a 1,000,000-transfe
 
 ```mermaid
 flowchart LR
-    C["API client<br/>Swagger UI, k6"] -->|"HTTPS + API key"| API["Spring Boot API<br/>auth, rate limit, idempotency"]
+    C["API client<br/>front page, k6"] -->|"HTTPS + API key"| API["Spring Boot API<br/>auth, rate limit, idempotency"]
     API --> L["Ledger service<br/>locks accounts in ID order"]
     L -->|"entries + outbox event<br/>in one transaction"| DB[("PostgreSQL")]
     DB -->|"unsent events"| P["Outbox publisher"]
@@ -66,7 +66,7 @@ The free live server has no Kafka, so a setting switches to an in-process publis
 | Database | PostgreSQL 18, Spring Data JPA (Hibernate 7), Flyway 12 migrations |
 | Events | Apache Kafka 4.4 (no ZooKeeper), Spring for Apache Kafka, transactional outbox |
 | Security | Spring Security 7 (API keys), Bucket4j 8 (rate limiting), Bean Validation |
-| API docs | springdoc-openapi 3 (Swagger UI) |
+| API docs | springdoc-openapi 3, shown by the app's own page (plain HTML, CSS and JavaScript, no build step) |
 | Monitoring | Micrometer, Prometheus 3, Grafana 13 |
 | Testing | JUnit 6, AssertJ, MockMvc, Testcontainers 2, JaCoCo |
 | Load testing | k6 2 |
@@ -103,9 +103,11 @@ project2/
 │   ├── reconciliation/   # balance checks and stored reports
 │   ├── security/         # API keys, roles, rate limiting
 │   ├── common/           # error format, configuration, request IDs
+│   ├── monitoring/       # the live numbers behind the front page's charts
 │   └── demo/             # sample data for the live demo
 ├── src/main/resources/
 │   ├── application.yml   # plus one file per profile: local, demo (test is in src/test)
+│   ├── static/           # the front page: live book, monitoring and API reference
 │   └── db/migration/     # Flyway SQL migrations
 ├── src/test/java/        # unit, integration, contract, random-sequence, stress tests
 ├── load-tests/           # k6 scripts
@@ -242,7 +244,7 @@ Each one needs an automated test that proves it.
 
 ## API
 
-REST over JSON under `/api/v1`, with interactive docs at `/swagger-ui`. Every API request needs an `X-API-Key` header; requests that move money also need an `Idempotency-Key`.
+REST over JSON under `/api/v1`, with interactive docs on the front page (`/`), which builds itself from the OpenAPI description at `/v3/api-docs`; Swagger UI stays at `/swagger-ui`. Every API request needs an `X-API-Key` header; requests that move money also need an `Idempotency-Key`.
 
 | Method | Path | Purpose | Role |
 |---|---|---|---|
@@ -340,7 +342,7 @@ docker compose up -d --wait     # PostgreSQL, Kafka, Prometheus and Grafana
 ./mvnw spring-boot:run          # the app, on http://localhost:8080 (Ctrl+C to stop)
 ```
 
-Check it from another terminal: `curl localhost:8080/actuator/health` should report `"status":"UP"`. Then open Swagger UI at http://localhost:8080/swagger-ui to try the API in the browser: click **Authorize** and paste a key from `.env`.
+Check it from another terminal: `curl localhost:8080/actuator/health` should report `"status":"UP"`. Then open http://localhost:8080 to try the API in the browser: click **Enter API key** and paste a key from `.env`. The key stays in that browser tab.
 
 `docker compose down` stops all four and keeps their data; adding `-v` deletes the data too. PostgreSQL reads the password only when it first creates its data, so after changing `DB_PASSWORD`, run `docker compose down -v`.
 
@@ -423,9 +425,9 @@ docker compose exec postgres psql -U ledger -d ledger -c "select * from notifica
 
 ### Live demo
 
-**https://payments-ledger-q2kd.onrender.com/swagger-ui**
+**https://payments-ledger-q2kd.onrender.com**
 
-The demo key is `public-demo-key-for-the-live-ledger`. It is public on purpose and opens only the demo client's accounts. Swagger UI there explains what to try and lists the sample accounts, whose balances are filled up again at every start. The money is pretend, and all visitors share the accounts, so don't enter real personal details.
+The demo key is `public-demo-key-for-the-live-ledger`. It is public on purpose and opens only the demo client's accounts. The page uses it by default and shows the sample accounts, whose balances are filled up again at every start. The money is pretend, and all visitors share the accounts, so don't enter real personal details.
 
 The free server sleeps after 15 minutes without visitors, so the first request after that takes a minute or more. The image contains a Java start-up cache, which halved the start-up time in a test with the same small limits.
 
@@ -433,7 +435,7 @@ To deploy your own copy:
 
 1. **Neon:** create a project with PostgreSQL 18 in the Singapore region. Under **Connect**, turn **Connection pooling** off, because the database migrations need a direct connection. Note the host and the password.
 2. **Render:** choose **New > Blueprint** and this repository. It reads `render.yaml` and asks for `DB_HOST` and `DB_PASSWORD`; the admin key is created by Render and stays there.
-3. Open `/swagger-ui` at the address Render shows.
+3. Open the address Render shows.
 
 If your Neon database or user has another name than `neondb` and `neondb_owner`, add `DB_NAME` or `DB_USER` in Render.
 
@@ -451,6 +453,22 @@ With the app and Docker Compose running, open the Grafana dashboard at http://lo
 | `ledger_outbox_oldest_unsent_seconds` | Age of the oldest event still waiting; grows while Kafka is down |
 | `ledger_outbox_dead_letters_total` | Events that failed 10 times |
 | `ledger_reconciliation_mismatches` | Mismatches in the last run, also after a restart; 0 is healthy |
+
+The front page draws the same numbers itself under **Monitoring**: the last 15 minutes, kept in the app's memory, so it also works on the live server. It shows totals only, never an account or a client, and needs no key. `LEDGER_PUBLIC_METRICS=false` turns it off; that is the default outside the local and demo profiles.
+
+**A public Grafana for the live demo.** Prometheus can't reach a free server that sleeps, so there the app sends its metrics to [Grafana Cloud](https://grafana.com/products/cloud/) itself, on the free plan:
+
+1. Create a Grafana Cloud account and stack. In the stack's **OpenTelemetry** tile, create a token and note the endpoint and the `Authorization` value.
+2. Run `monitoring/cloud-dashboard.sh`. In Grafana, import `target/grafana-cloud.json` under **Dashboards > New > Import**.
+3. Open the dashboard, click **Share > Share externally**, choose **Anyone with the link** and copy the link.
+4. In Render, add these to the service under **Environment**:
+
+| Variable | Value |
+|---|---|
+| `GRAFANA_OTLP_ENABLED` | `true` |
+| `GRAFANA_OTLP_URL` | The endpoint, followed by `/v1/metrics` |
+| `GRAFANA_OTLP_AUTH` | `Basic ` and the token text, with a normal space and not `%20`. Keep it secret |
+| `LEDGER_GRAFANA_URL` | The link from step 3. The front page then shows an **Open Grafana** button |
 
 **Logs:** every response has an `X-Request-Id` header, and every log line of that request carries the same ID and the client's ID. Callers can send their own `X-Request-Id`. Each request is logged as one line, without its body or API key. Logs are JSON, one object per line; only on a laptop are they plain text, unless `LEDGER_LOG_FORMAT=logstash` is set.
 
@@ -575,12 +593,12 @@ Work from top to bottom. A step is done when its "Done when" check passes. Every
 | 15 | Rate limiting | Going over the limit returns 429 with `Retry-After` | ✅ Done: 270 tests in total (91 unit, 179 integration). Also tried by hand: of 131 quick requests, exactly 100 got through |
 | 16 | Metrics, JSON logs with request IDs, Grafana dashboard | The dashboard loads by itself and shows every ledger metric | ✅ Done: 285 tests in total (101 unit, 184 integration). One test compares the dashboard with the app's metrics, so neither can miss one. Also tried by hand: a corrupted balance turned the dashboard red. Added `ledger_outbox_oldest_unsent_seconds` |
 | 17 | k6 load tests for both strategies | The results tables hold real numbers and the hardware used | ✅ Done: over 500 transfers per second, but p95 missed its 50 ms target. Added a steady load, because 100 users at full speed can't show a normal response time. Still 285 tests in total |
-| 18 | Live demo on Render + Neon, with sample data | Anyone can make a transfer in Swagger UI with the demo key | ✅ Done: 287 tests in total (101 unit, 186 integration). Tried on the live server: a transfer sent twice moved the money once, and the demo key was refused on admin routes |
+| 18 | Live demo on Render + Neon, with sample data | Anyone can make a transfer in the browser with the demo key | ✅ Done: 300 tests in total (106 unit, 194 integration). Tried on the live server: a transfer sent twice moved the money once, and the demo key was refused on admin routes. The front page then replaced Swagger UI as the way in; it follows a transfer through the ledger and draws live charts of the app's own metrics. Tests check that it explains every error code, shows the same results as this README, and loads nothing from other sites |
 | 19 | Decision records, licence, screenshots, demo GIF, final README | Everything in the checklist below is ticked | ⬜ To do |
 
 ### Definition of done
 
-- [ ] Every endpoint in the API table works and appears in Swagger UI
+- [ ] Every endpoint in the API table works and appears on the front page
 - [ ] All seven invariants have passing tests
 - [x] The 1,000,000-transfer stress test passes with zero drift for both locking strategies
 - [x] Duplicate-request and crash-recovery tests pass

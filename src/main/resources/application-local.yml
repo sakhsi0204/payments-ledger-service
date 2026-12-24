@@ -14,3 +14,7 @@ logging:
       console: ${LEDGER_LOG_FORMAT:}
   pattern:
     correlation: "[%X{requestId:-}] "
+
+ledger:
+  public-metrics: true
+  grafana-url: ${LEDGER_GRAFANA_URL:http://localhost:3000}   # from docker-compose.yml

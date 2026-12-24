@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Payments Ledger: live book and API reference</title>
+  <meta name="description" content="Move money between sample accounts, watch the double entry being written, and read and try every endpoint of the Payments Ledger API.">
+  <link rel="icon" href="console/icon.svg" type="image/svg+xml">
+  <link rel="preload" href="console/fonts/text.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="console/console.css">
+  <script type="module" src="console/app.js"></script>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to the content</a>
+  <header class="bar">
+    <div class="container bar__row">
+      <a class="wordmark" href="#/ledger" aria-label="Payments Ledger, home">Payments Ledger</a>
+      <nav class="bar__nav" aria-label="Main">
+        <a href="#/ledger" data-nav="ledger">Live book</a>
+        <a href="#/monitoring" data-nav="monitoring">Monitoring</a>
+        <a href="#/api" data-nav="api">API reference</a>
+      </nav>
+      <button class="btn" type="button" id="key-button" popovertarget="key-panel">API key</button>
+    </div>
+  </header>
+  <div class="key-panel" id="key-panel" popover>
+    <form id="key-form" autocomplete="off">
+      <h2>API key</h2>
+      <p class="help" id="key-help">Sent as <code>X-API-Key</code> with every request. It stays in this browser tab.</p>
+      <label class="field"><span class="field__label">Key</span>
+        <input class="input mono" id="key-input" name="api-key" type="text" autocomplete="off" spellcheck="false" aria-describedby="key-help"></label>
+      <div class="row"><button class="btn" type="submit">Use this key</button><button class="btn" type="button" id="key-demo" hidden>Use the demo key</button></div>
+    </form>
+  </div>
+  <main id="main" tabindex="-1">
+    <noscript><p class="container notice">This page needs JavaScript to send requests. The API description is also available as <a href="/v3/api-docs">OpenAPI JSON</a>.</p></noscript>
+  </main>
+  <footer class="container foot">
+    <p>By Sakshi Gautam. Pretend money, real double-entry bookkeeping.</p>
+    <p><a href="https://github.com/sakhsi0204/project2">Source code</a> <a href="/v3/api-docs">OpenAPI JSON</a> <a href="/swagger-ui">Swagger UI</a></p>
+  </footer>
+</body>
+</html>

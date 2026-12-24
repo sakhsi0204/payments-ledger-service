@@ -20,7 +20,8 @@ done
 get() { curl -sf -o /dev/null -H "X-API-Key: $demo_key" "$@"; }
 accounts=localhost:8080/api/v1/accounts/00000000-0000-0000-0000-00000000a5a
 get localhost:8080/v3/api-docs
-get localhost:8080/swagger-ui/index.html
+get localhost:8080/
+get localhost:8080/console/app.js
 get ${accounts}1
 get "${accounts}1/statement"
 get localhost:8080/api/v1/transfers -H 'Idempotency-Key: 1' -H 'Content-Type: application/json' -d \

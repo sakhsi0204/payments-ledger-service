@@ -66,6 +66,8 @@ class DemoIT {
         String json = docs.getResponse().getContentAsString();
         assertThat(JsonPath.<String>read(json, "$.info.description"))
                 .contains(DEMO_KEY, ASHA.id().toString(), RAVI.id().toString());
+        assertThat(JsonPath.<String>read(json, "$.info.x-demo.key")).isEqualTo(DEMO_KEY);
+        assertThat(JsonPath.<String>read(json, "$.info.x-demo.accounts[0].id")).isEqualTo(ASHA.id().toString());
         assertThat(JsonPath.<String>read(json, "$.servers[0].url")).startsWith("https://demo.example");
     }
 
