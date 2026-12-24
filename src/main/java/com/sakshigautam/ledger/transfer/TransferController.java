@@ -1,6 +1,7 @@
 package com.sakshigautam.ledger.transfer;
 
 import static com.sakshigautam.ledger.common.ErrorCode.ACCOUNT_NOT_ACTIVE;
+import static com.sakshigautam.ledger.common.ErrorCode.ALREADY_REVERSED;
 import static com.sakshigautam.ledger.common.ErrorCode.FORBIDDEN;
 import static com.sakshigautam.ledger.common.ErrorCode.IDEMPOTENCY_KEY_REUSED;
 import static com.sakshigautam.ledger.common.ErrorCode.INSUFFICIENT_FUNDS;
@@ -48,11 +49,14 @@ class TransferController {
             @Size(max = 140) @PlainText String reference) {
     }
 
+    record ReverseTransfer(@Size(max = 140) @PlainText String reference) {
+    }
+
     record TransferResponse(UUID transferId, String status, long amountPaise, List<PostedTransaction.Line> entries,
             Instant createdAt) {
 
-        static TransferResponse of(PostedTransaction posted) {
-            return new TransferResponse(posted.id(), "POSTED", posted.amountPaise(), posted.lines(),
+        static TransferResponse of(PostedTransaction posted, boolean reversed) {
+            return new TransferResponse(posted.id(), reversed ? "REVERSED" : "POSTED", posted.amountPaise(), posted.lines(),
                     posted.createdAt());
         }
     }
@@ -62,6 +66,15 @@ class TransferController {
 
         static DepositResponse of(PostedTransaction posted) {
             return new DepositResponse(posted.id(), "POSTED", posted.amountPaise(), posted.lines(),
+                    posted.createdAt());
+        }
+    }
+
+    record ReversalResponse(UUID reversalId, UUID transferId, String status, long amountPaise,
+            List<PostedTransaction.Line> entries, Instant createdAt) {
+
+        static ReversalResponse of(PostedTransaction posted, UUID transferId) {
+            return new ReversalResponse(posted.id(), transferId, "POSTED", posted.amountPaise(), posted.lines(),
                     posted.createdAt());
         }
     }
@@ -83,14 +96,27 @@ class TransferController {
             @RequestHeader(Idempotency.HEADER) String idempotencyKey, @Valid @RequestBody CreateTransfer request) {
         return idempotency.run(client.id(), idempotencyKey, "POST /transfers", request,
                 () -> TransferResponse.of(transfers.transfer(client, request.fromAccountId(), request.toAccountId(),
-                        request.amountPaise(), request.reference())));
+                        request.amountPaise(), request.reference()), false));
     }
 
     @Operation(summary = "Get a transfer and its entries")
     @FailsWith({VALIDATION_FAILED, UNAUTHENTICATED, FORBIDDEN, NOT_FOUND})
     @GetMapping("/transfers/{id}")
     TransferResponse getTransfer(@AuthenticationPrincipal CurrentClient client, @PathVariable UUID id) {
-        return TransferResponse.of(transfers.getTransfer(client, id));
+        return TransferResponse.of(transfers.getTransfer(client, id), transfers.isReversed(id));
+    }
+
+    @Operation(summary = "Undo a transfer once by sending the money back (admin)")
+    @FailsWith({VALIDATION_FAILED, UNAUTHENTICATED, FORBIDDEN, NOT_FOUND, IDEMPOTENCY_KEY_REUSED, ALREADY_REVERSED,
+            INSUFFICIENT_FUNDS, ACCOUNT_NOT_ACTIVE})
+    @PostMapping("/transfers/{id}/reverse")
+    @ApiResponse(responseCode = "201", content = @Content(schema = @Schema(implementation = ReversalResponse.class)))
+    ResponseEntity<String> reverse(@AuthenticationPrincipal CurrentClient client, @PathVariable UUID id,
+            @RequestHeader(Idempotency.HEADER) String idempotencyKey,
+            @Valid @RequestBody(required = false) ReverseTransfer request) {
+        String reference = request == null ? null : request.reference();
+        return idempotency.run(client.id(), idempotencyKey, "POST /transfers/" + id + "/reverse",
+                new ReverseTransfer(reference), () -> ReversalResponse.of(transfers.reverse(id, reference), id));
     }
 
     @Operation(summary = "Add money to an account from External funding (admin)")

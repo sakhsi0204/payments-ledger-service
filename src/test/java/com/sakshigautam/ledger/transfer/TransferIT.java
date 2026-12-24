@@ -138,7 +138,7 @@ class TransferIT {
 
     @Test
     void anEventCannotBeSavedOutsideAMoneyMovement() {
-        LedgerEvent event = new LedgerEvent(EventType.TransferPosted, UUID.randomUUID(), null, List.of(), 1, Instant.now());
+        LedgerEvent event = new LedgerEvent(EventType.TransferPosted, UUID.randomUUID(), null, null, List.of(), 1, Instant.now());
         assertThatThrownBy(() -> outbox.add(event, UUID.randomUUID()))
                 .isInstanceOf(IllegalTransactionStateException.class);
     }

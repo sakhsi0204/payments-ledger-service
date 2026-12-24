@@ -36,7 +36,8 @@ public class SecurityConfig {
                         .requestMatchers("/actuator/health").permitAll()
                         .requestMatchers("/swagger-ui", "/swagger-ui/**", "/v3/api-docs", "/v3/api-docs/**").permitAll()
                         .requestMatchers(HttpMethod.POST, "/api/v1/deposits", "/api/v1/accounts/*/freeze",
-                                "/api/v1/accounts/*/unfreeze", "/api/v1/accounts/*/close").hasRole(ADMIN)
+                                "/api/v1/accounts/*/unfreeze", "/api/v1/accounts/*/close",
+                                "/api/v1/transfers/*/reverse").hasRole(ADMIN)
                         .requestMatchers("/api/v1/admin/**", "/actuator/**").hasRole(ADMIN)
                         .anyRequest().authenticated())
                 .addFilterBefore(new ApiKeyFilter(keys), AnonymousAuthenticationFilter.class)

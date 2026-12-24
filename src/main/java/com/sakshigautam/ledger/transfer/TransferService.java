@@ -67,13 +67,35 @@ public class TransferService {
     /** Visible to the owners of both accounts, and to admins. */
     @Transactional(readOnly = true)
     public PostedTransaction getTransfer(CurrentClient client, UUID id) {
-        PostedTransaction transfer = posting.find(id, TransactionType.TRANSFER).orElseThrow(
-                () -> new LedgerException(ErrorCode.NOT_FOUND, "Transfer " + id + " doesn't exist"));
+        PostedTransaction transfer = findTransfer(id);
         List<UUID> accountIds = transfer.lines().stream().map(PostedTransaction.Line::accountId).toList();
         if (!client.isAdmin() && !accounts.ownsAny(client, accountIds)) {
             throw new LedgerException(ErrorCode.FORBIDDEN, "Transfer " + id + " belongs to other clients");
         }
         return transfer;
+    }
+
+    @Transactional(readOnly = true)
+    public boolean isReversed(UUID transferId) {
+        return posting.isReversed(transferId);
+    }
+
+    /**
+     * Sends a transfer's money back. Refused if the receiver no longer has it available, or if either
+     * account is frozen or closed. The access rules let only admins get here.
+     */
+    @Transactional
+    public PostedTransaction reverse(UUID transferId, String reference) {
+        PostedTransaction transfer = findTransfer(transferId);
+        UUID senderId = transfer.lines().getFirst().accountId();
+        UUID receiverId = transfer.lines().getLast().accountId();
+        Map<UUID, Account> locked = locks.lockCustomers(Set.of(senderId, receiverId));
+        return posting.reverse(transfer, locked.get(receiverId), locked.get(senderId), reference);
+    }
+
+    private PostedTransaction findTransfer(UUID id) {
+        return posting.find(id, TransactionType.TRANSFER).orElseThrow(
+                () -> new LedgerException(ErrorCode.NOT_FOUND, "Transfer " + id + " doesn't exist"));
     }
 
     private static void requirePositive(long amountPaise) {

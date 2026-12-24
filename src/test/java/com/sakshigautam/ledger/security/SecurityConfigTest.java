@@ -56,7 +56,7 @@ class SecurityConfigTest {
     @ParameterizedTest
     @CsvSource({
         "POST, /api/v1/deposits", "POST, /api/v1/accounts/1/freeze", "POST, /api/v1/accounts/1/unfreeze",
-        "POST, /api/v1/accounts/1/close", "GET, /api/v1/admin/reconciliation/latest", "GET, /actuator/prometheus"
+        "POST, /api/v1/accounts/1/close", "POST, /api/v1/transfers/1/reverse", "GET, /api/v1/admin/reconciliation/latest", "GET, /actuator/prometheus"
     })
     void adminEndpointsNeedAnAdminKey(String method, String path) {
         assertThat(as(ClientRole.CLIENT, method, path)).hasStatus(HttpStatus.FORBIDDEN).bodyText().contains("FORBIDDEN");

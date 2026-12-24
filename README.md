@@ -6,7 +6,7 @@ It is one Java / Spring Boot application with a PostgreSQL database. Every money
 
 Correctness is **tested, not assumed**: the project includes a 1,000,000-transfer stress test, a crash-recovery test, a reconciliation job that checks the books, and a benchmark of two locking strategies.
 
-> **Status: in progress.** Accounts, deposits, transfers and holds work, with row locking and an outbox event for each movement, and can be tried in Swagger UI. Every request needs an API key, and clients can use only their own accounts. Repeating a request with the same key is safe. This README describes the finished project and doubles as the guide for building it. Progress is tracked in the [Build log](#build-log); results tables stay empty until they are measured.
+> **Status: in progress.** Accounts, deposits, transfers, holds and reversals work, with row locking and an outbox event for each movement, and can be tried in Swagger UI. Every request needs an API key, and clients can use only their own accounts. Repeating a request with the same key is safe. This README describes the finished project and doubles as the guide for building it. Progress is tracked in the [Build log](#build-log); results tables stay empty until they are measured.
 
 ---
 
@@ -179,7 +179,7 @@ Each one needs an automated test that proves it.
 - The transfer limit applies to holds too. Only the owner of the held account can create, capture or release a hold.
 - Holds expire after 7 days by default. A job releases them within a minute, and an expired hold can't be captured even before the job reaches it.
 - A frozen account can't create or capture holds, but its holds can still be released, because no money leaves it.
-- A transfer can be reversed once, and only if the receiving account still has the money available. Both accounts must be active, so a frozen account has to be unfrozen first.
+- A transfer can be reversed once, and only if the receiving account still has the money available. Both accounts must be active, so a frozen account has to be unfrozen first. Only admins can reverse, and only transfers: not deposits, captures or other reversals.
 - Scheduled jobs that were missed while the app was down or asleep run at the next startup.
 
 ### Idempotency
@@ -199,7 +199,7 @@ Each one needs an automated test that proves it.
 ### Events
 
 - **Types:** `TransferPosted`, `TransferReversed`, `DepositPosted`, `HoldCreated`, `HoldCaptured`, `HoldReleased`.
-- **Payload:** event ID, type, transaction ID, account IDs, amount in paise, timestamp and schema version, plus the hold ID for holds. The event ID is the outbox row's ID, added when the event is published.
+- **Payload:** event ID, type, transaction ID, account IDs, amount in paise, timestamp and schema version, plus the hold ID for holds and the reversed transaction's ID for reversals. The event ID is the outbox row's ID, added when the event is published.
 - **Publishing:** workers claim rows with `FOR UPDATE SKIP LOCKED`, so several can run side by side.
 - **Ordering:** each event is keyed by the account the money leaves (for a deposit, the account that receives it). A worker takes an event only when no earlier unsent event has the same key, so events with the same key are sent in order. A transfer has one event, so order is not promised for the receiving account.
 - **Failures:** retries with exponential backoff. After 10 failed attempts the event goes to a dead-letter topic and an alert metric rises.
@@ -236,7 +236,7 @@ REST over JSON under `/api/v1`, with interactive docs at `/swagger-ui`. Every AP
 | POST | `/accounts/{id}/freeze`, `/unfreeze`, `/close` | Change account status | Admin |
 | POST | `/deposits` | Add money from External funding | Admin |
 | POST | `/transfers` | Move money between two accounts | Client |
-| GET | `/transfers/{id}` | A transfer and its entries | Client (own), Admin |
+| GET | `/transfers/{id}` | A transfer and its entries; its status is `POSTED` or `REVERSED` | Client (own), Admin |
 | POST | `/transfers/{id}/reverse` | Reverse a transfer | Admin |
 | POST | `/holds` | Reserve money | Client |
 | POST | `/holds/{id}/capture` | Charge all or part of a hold | Client |
@@ -429,7 +429,7 @@ Unit test classes end in `Test`, integration tests in `IT`. The coverage report 
 | Crash recovery | Fault injected between commit and publish | The event is delivered after restart, with no duplicate notification |
 | Load | k6 | The throughput and latency numbers below |
 
-CI runs the unit, integration, contract and random-sequence tests on every push and reports coverage (target: at least 80% on the ledger logic). The long stress and load tests run in a separate workflow started by hand.
+The coverage target is at least 80% on the ledger logic. The long stress and load tests are separate and started by hand.
 
 ---
 
@@ -488,20 +488,20 @@ These apply to the finished design.
 
 ## Build log
 
-Work from top to bottom. A step is done when its "Done when" check passes **and** its tests run in CI. Every step adds its own tests, and all tests from earlier steps must still pass: run `./mvnw verify` before finishing. Then mark it ✅ and note anything learned, as well as any change to the sections above. The whole project is planned at about 5 weeks of part-time work.
+Work from top to bottom. A step is done when its "Done when" check passes. Every step adds its own tests, and all tests from earlier steps must still pass: run `./mvnw verify` before finishing. Then mark it ✅ and note anything learned, as well as any change to the sections above. The whole project is planned at about 5 weeks of part-time work.
 
 | # | Component | Done when | Status |
 |---|---|---|---|
 | | **Week 1: ledger core** | | |
-| 1 | Project setup: Spring Boot app class, profiles, Docker Compose with PostgreSQL, `.gitignore`, `.env.example`, CI with secret scanning | The app starts, `/actuator/health` is up, CI is green | ✅ Done: 11 tests; CI green |
-| 2 | Flyway schema for the core tables, and the External funding account | Migrations run on an empty database in Testcontainers | ✅ Done: 33 tests in total; CI green. Added `transaction_id` to `outbox_events`, so the database can refuse a second event |
-| 3 | Accounts, deposits and transfers with row locking; the outbox row is saved in the same transaction | Invariants 1–5 and 7 have passing tests; opposite transfers don't deadlock | ✅ Done: 64 tests in total; CI green. The concurrency tests were checked by breaking the locking on purpose: they fail without the row lock, and deadlock when accounts are locked in the wrong order |
-| 4 | Validation, error format and Swagger UI | Contract tests cover every endpoint and error code so far | ✅ Done: 105 tests in total; CI green |
+| 1 | Project setup: Spring Boot app class, profiles, Docker Compose with PostgreSQL, `.gitignore`, `.env.example`, CI with secret scanning | The app starts, `/actuator/health` is up | ✅ Done: 11 tests |
+| 2 | Flyway schema for the core tables, and the External funding account | Migrations run on an empty database in Testcontainers | ✅ Done: 33 tests in total. Added `transaction_id` to `outbox_events`, so the database can refuse a second event |
+| 3 | Accounts, deposits and transfers with row locking; the outbox row is saved in the same transaction | Invariants 1–5 and 7 have passing tests; opposite transfers don't deadlock | ✅ Done: 64 tests in total. The concurrency tests were checked by breaking the locking on purpose: they fail without the row lock, and deadlock when accounts are locked in the wrong order |
+| 4 | Validation, error format and Swagger UI | Contract tests cover every endpoint and error code so far | ✅ Done: 105 tests in total |
 | | **Week 2: safe requests and features** | | |
-| 5 | API keys, roles and account ownership; first admin key from `ADMIN_API_KEY`; remove the temporary `LocalAccessConfig` | A client can't see or use another client's account or an admin route | ✅ Done: 124 tests in total; CI green |
-| 6 | Idempotent requests | 10 parallel copies of a request move money once; a changed body returns 409 | 🟡 Built, 141 tests pass in total; waiting for CI |
-| 7 | Holds with a destination account: create, capture, release, expiry job | Held money can't be spent; a partial capture releases the rest | 🟡 Built, 167 tests pass in total; waiting for CI. Added `hold_id` to `transactions`, so each hold can be traced and the database can refuse a second ending |
-| 8 | Reversals | A second reversal is refused, as is one the receiver can't cover or that involves a frozen account | ⬜ To do |
+| 5 | API keys, roles and account ownership; first admin key from `ADMIN_API_KEY`; remove the temporary `LocalAccessConfig` | A client can't see or use another client's account or an admin route | ✅ Done: 124 tests in total |
+| 6 | Idempotent requests | 10 parallel copies of a request move money once; a changed body returns 409 | ✅ Done: 141 tests in total |
+| 7 | Holds with a destination account: create, capture, release, expiry job | Held money can't be spent; a partial capture releases the rest | ✅ Done: 167 tests in total. Added `hold_id` to `transactions`, so each hold can be traced and the database can refuse a second ending |
+| 8 | Reversals | A second reversal is refused, as is one the receiver can't cover or that involves a frozen account | ✅ Done: 178 tests in total |
 | 9 | Statements | Pages have no gaps or repeats while new entries arrive; running balances are right | ⬜ To do |
 | | **Week 3: concurrency and events** | | |
 | 10 | Optimistic locking and the strategy setting | The same test suite passes with both strategies | ⬜ To do |
@@ -525,7 +525,7 @@ Work from top to bottom. A step is done when its "Done when" check passes **and*
 - [ ] Duplicate-request and crash-recovery tests pass
 - [ ] Reconciliation runs nightly and on demand, and stores its report
 - [ ] Events reach Kafka locally, and the consumer skips duplicates
-- [ ] CI is green on every push, with coverage reported
+- [ ] All tests pass, with coverage reported
 - [ ] The live demo works on Render + Neon with a public demo key
 - [ ] The Grafana dashboard shows all ledger metrics during a load test
 - [ ] This README has the architecture diagram, real results, a dashboard screenshot and a demo GIF

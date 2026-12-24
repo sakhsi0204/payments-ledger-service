@@ -58,7 +58,7 @@ class ApiContractIT {
     @ParameterizedTest
     @CsvSource({
         "GET,  /accounts/{id}", "POST, /accounts/{id}/freeze", "POST, /accounts/{id}/unfreeze",
-        "POST, /accounts/{id}/close", "GET, /transfers/{id}",
+        "POST, /accounts/{id}/close", "GET, /transfers/{id}", "POST, /transfers/{id}/reverse",
         "POST, /holds/{id}/capture", "POST, /holds/{id}/release"
     })
     void unknownAndMalformedIds(String method, String path) {
@@ -168,7 +168,7 @@ class ApiContractIT {
                 "post /api/v1/accounts", "get /api/v1/accounts/{id}", "post /api/v1/accounts/{id}/freeze",
                 "post /api/v1/accounts/{id}/unfreeze", "post /api/v1/accounts/{id}/close",
                 "post /api/v1/holds", "post /api/v1/holds/{id}/capture", "post /api/v1/holds/{id}/release",
-                "post /api/v1/deposits", "post /api/v1/transfers", "get /api/v1/transfers/{id}");
+                "post /api/v1/transfers/{id}/reverse", "post /api/v1/deposits", "post /api/v1/transfers", "get /api/v1/transfers/{id}");
     }
 
     @Test

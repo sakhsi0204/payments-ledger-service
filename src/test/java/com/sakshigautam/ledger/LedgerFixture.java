@@ -45,7 +45,7 @@ public class LedgerFixture {
 
     /** The key that suits an endpoint: the admin's for admin endpoints, otherwise the customer's. */
     public String keyFor(String path) {
-        return path.matches("/deposits|/accounts/[^/]+/(freeze|unfreeze|close)") ? admin.key() : customer.key();
+        return path.matches("/deposits|/accounts/[^/]+/(freeze|unfreeze|close)|/transfers/[^/]+/reverse") ? admin.key() : customer.key();
     }
 
     /** An account of {@link #customer}. */

@@ -33,10 +33,12 @@ class LedgerTransaction {
     protected LedgerTransaction() {
     }
 
-    LedgerTransaction(TransactionType type, String reference, UUID holdId, Instant createdAt) {
+    /** @param holdId set only for hold transactions; {@code reversesId} only for reversals */
+    LedgerTransaction(TransactionType type, String reference, UUID holdId, UUID reversesId, Instant createdAt) {
         this.type = type;
         this.reference = reference;
         this.holdId = holdId;
+        this.reversesId = reversesId;
         this.createdAt = createdAt;
     }
 
