@@ -10,6 +10,8 @@ import org.springframework.http.ProblemDetail;
 import org.springframework.http.ResponseEntity;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
+import org.springframework.web.bind.MissingRequestHeaderException;
+import org.springframework.web.bind.ServletRequestBindingException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.context.request.WebRequest;
@@ -69,6 +71,16 @@ public class ErrorHandler extends ResponseEntityExceptionHandler {
     }
 
     @Override
+    protected ResponseEntity<Object> handleServletRequestBindingException(ServletRequestBindingException exception,
+            HttpHeaders headers, HttpStatusCode status, WebRequest request) {
+        if (exception instanceof MissingRequestHeaderException missing) {
+            return invalid("A required header is missing",
+                    List.of(new FieldProblem(missing.getHeaderName(), "is required")));
+        }
+        return super.handleServletRequestBindingException(exception, headers, status, request);
+    }
+
+    @Override
     protected ResponseEntity<Object> handleTypeMismatch(TypeMismatchException exception,
             HttpHeaders headers, HttpStatusCode status, WebRequest request) {
         String field = exception instanceof MethodArgumentTypeMismatchException mismatch
@@ -112,7 +124,7 @@ public class ErrorHandler extends ResponseEntityExceptionHandler {
         return ResponseEntity.of(problem).build();
     }
 
-    private static ProblemDetail problem(ErrorCode code, String detail) {
+    public static ProblemDetail problem(ErrorCode code, String detail) {
         ProblemDetail problem = ProblemDetail.forStatusAndDetail(code.status(), detail);
         problem.setProperty("code", code);
         return problem;

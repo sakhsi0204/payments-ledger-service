@@ -65,7 +65,7 @@ public class LedgerFixture {
         return jdbc.queryForObject("select count(*) from " + table, Long.class);
     }
 
-    /** Invariants 1-4 and 7 over the whole database, straight from the tables. Each query lists violations. */
+    /** Invariants 1-4 and 7, and the held amounts, over the whole database, straight from the tables. Each query lists violations. */
     public void assertInvariantsHold() {
         none("1: every transaction has entries that sum to zero", """
                 select t.id from transactions t left join entries e on e.transaction_id = t.id
@@ -78,6 +78,9 @@ public class LedgerFixture {
                 group by a.id having a.balance_paise <> coalesce(sum(e.amount_paise), 0)""");
         none("4: no customer account is below zero",
                 "select id from accounts where kind = 'CUSTOMER' and balance_paise - held_paise < 0");
+        none("each cached held amount equals the sum of the active holds", """
+                select a.id from accounts a left join holds h on h.account_id = a.id and h.status = 'ACTIVE'
+                group by a.id having a.held_paise <> coalesce(sum(h.amount_paise), 0)""");
         none("7: every transaction has exactly one event", """
                 select t.id from transactions t left join outbox_events o on o.transaction_id = t.id
                 group by t.id having count(o.id) <> 1""");

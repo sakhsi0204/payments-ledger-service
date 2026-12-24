@@ -41,6 +41,21 @@ class AccountTest {
     }
 
     @Test
+    void reservingMoneyLowersOnlyWhatIsAvailable() {
+        account.apply(100);
+        account.reserve(70);
+        assertThat(account.getBalancePaise()).isEqualTo(100);
+        assertThat(account.availablePaise()).isEqualTo(30);
+        refused(ErrorCode.INSUFFICIENT_FUNDS, () -> account.reserve(31));
+
+        account.freeze();
+        refused(ErrorCode.ACCOUNT_NOT_ACTIVE, () -> account.reserve(1));
+        account.unreserve(70);
+        assertThat(account.availablePaise()).isEqualTo(100);
+        assertThatExceptionOfType(IllegalStateException.class).isThrownBy(() -> account.unreserve(1));
+    }
+
+    @Test
     void systemAccountMayGoNegative() {
         Account external = Account.system("External funding");
         external.apply(-500);

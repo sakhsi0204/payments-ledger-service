@@ -69,15 +69,40 @@ public class Account {
      * Call it only through PostingService, which also writes the entry.
      */
     public void apply(long amountPaise) {
+        requireActive();
+        if (amountPaise < 0 && isCustomer()) {
+            requireAvailable(-amountPaise);
+        }
+        balancePaise = Math.addExact(balancePaise, amountPaise);
+    }
+
+    /** Sets money aside for a hold. It stays in the balance but can't be spent. */
+    public void reserve(long amountPaise) {
+        requireActive();
+        requireAvailable(amountPaise);
+        heldPaise += amountPaise;
+    }
+
+    /** Frees money set aside by a hold. Allowed on a frozen account, because no money leaves it. */
+    public void unreserve(long amountPaise) {
+        if (amountPaise > heldPaise) {
+            throw new IllegalStateException("Account " + id + " has less than " + amountPaise + " paise on hold");
+        }
+        heldPaise -= amountPaise;
+    }
+
+    public void requireActive() {
         if (status != AccountStatus.ACTIVE) {
             throw new LedgerException(ErrorCode.ACCOUNT_NOT_ACTIVE,
                     "Account " + id + " is " + status.name().toLowerCase());
         }
-        if (amountPaise < 0 && isCustomer() && availablePaise() + amountPaise < 0) {
+    }
+
+    private void requireAvailable(long amountPaise) {
+        if (amountPaise > availablePaise()) {
             throw new LedgerException(ErrorCode.INSUFFICIENT_FUNDS,
                     "Account " + id + " doesn't have enough available money");
         }
-        balancePaise = Math.addExact(balancePaise, amountPaise);
     }
 
     public void freeze() {

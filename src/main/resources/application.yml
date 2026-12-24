@@ -32,6 +32,7 @@ springdoc:
 
 ledger:
   max-transfer-paise: ${LEDGER_MAX_TRANSFER_PAISE:100000000}   # ₹10,00,000
+  hold-expiry-days: ${LEDGER_HOLD_EXPIRY_DAYS:7}
 
 management:
   endpoints:

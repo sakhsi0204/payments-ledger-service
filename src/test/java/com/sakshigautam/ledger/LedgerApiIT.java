@@ -71,7 +71,7 @@ class LedgerApiIT {
 
     private MvcTestResult post(String path, String json) {
         return mvc.post().uri("/api/v1" + path)
-                .header("X-API-Key", ledger.keyFor(path))
+                .header("X-API-Key", ledger.keyFor(path)).header("Idempotency-Key", UUID.randomUUID())
                 .contentType(MediaType.APPLICATION_JSON).content(json).exchange();
     }
 

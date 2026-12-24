@@ -27,14 +27,16 @@ class LedgerTransaction {
 
     private String reference;
     private UUID reversesId;
+    private UUID holdId;
     private Instant createdAt;
 
     protected LedgerTransaction() {
     }
 
-    LedgerTransaction(TransactionType type, String reference, Instant createdAt) {
+    LedgerTransaction(TransactionType type, String reference, UUID holdId, Instant createdAt) {
         this.type = type;
         this.reference = reference;
+        this.holdId = holdId;
         this.createdAt = createdAt;
     }
 

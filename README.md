@@ -6,7 +6,7 @@ It is one Java / Spring Boot application with a PostgreSQL database. Every money
 
 Correctness is **tested, not assumed**: the project includes a 1,000,000-transfer stress test, a crash-recovery test, a reconciliation job that checks the books, and a benchmark of two locking strategies.
 
-> **Status: in progress.** Accounts, deposits and transfers work, with row locking and an outbox event for each movement, and can be tried in Swagger UI. Every request needs an API key, and clients can use only their own accounts. This README describes the finished project and doubles as the guide for building it. Progress is tracked in the [Build log](#build-log); results tables stay empty until they are measured.
+> **Status: in progress.** Accounts, deposits, transfers and holds work, with row locking and an outbox event for each movement, and can be tried in Swagger UI. Every request needs an API key, and clients can use only their own accounts. Repeating a request with the same key is safe. This README describes the finished project and doubles as the guide for building it. Progress is tracked in the [Build log](#build-log); results tables stay empty until they are measured.
 
 ---
 
@@ -131,10 +131,10 @@ All amounts are whole **paise** stored as `bigint` (₹1 = 100 paise). No floati
 | Table | Key fields | Purpose |
 |---|---|---|
 | `accounts` | id (UUID), owner_client_id, name, kind (`CUSTOMER`, `SYSTEM`), status (`ACTIVE`, `FROZEN`, `CLOSED`), balance_paise, held_paise, version, created_at | One row per account; the balance is a cached total of its entries |
-| `transactions` | id, type (`DEPOSIT`, `TRANSFER`, `HOLD`, `CAPTURE`, `RELEASE`, `REVERSAL`), reference, reverses_id, created_at | One row per money movement. `HOLD` and `RELEASE` only change the held amount, so they have no entries |
+| `transactions` | id, type (`DEPOSIT`, `TRANSFER`, `HOLD`, `CAPTURE`, `RELEASE`, `REVERSAL`), reference, reverses_id, hold_id, created_at | One row per money movement. `HOLD` and `RELEASE` only change the held amount, so they have no entries |
 | `entries` | id, transaction_id, account_id, amount_paise (negative = debit), created_at | The double-entry lines; each transaction's lines sum to zero |
-| `holds` | id, account_id, destination_account_id, amount_paise, captured_paise, status (`ACTIVE`, `CAPTURED`, `RELEASED`, `EXPIRED`), expires_at | Money reserved but not yet moved, and the account that receives it on capture |
-| `idempotency_keys` | client_id + key (unique), request_hash, response_status, response_body, expires_at | Stored results, so a retry gets the same answer |
+| `holds` | id, account_id, destination_account_id, amount_paise, captured_paise, status (`ACTIVE`, `CAPTURED`, `RELEASED`, `EXPIRED`), expires_at, created_at | Money reserved but not yet moved, and the account that receives it on capture |
+| `idempotency_keys` | client_id + key (unique), request_hash, response_status, response_body, expires_at | Stored results, so a retry gets the same answer; `response_body` is text, so a repeat is identical byte for byte |
 | `outbox_events` | id, transaction_id (unique), event_type, aggregate_id (the account used as the Kafka key), payload (jsonb), created_at, published_at, attempts | Events saved with the money movement |
 | `processed_events` | event_id, consumer, processed_at | Lets a consumer skip events it has handled |
 | `notifications` | id, event_id (unique), account_id, message, created_at | One notification per event, written by the consumer |
@@ -147,6 +147,7 @@ The core tables (`api_clients`, `accounts`, `transactions`, `entries`, `outbox_e
 - a customer's available balance can't go below zero, and an account holding money can't be closed
 - `entries` and `transactions` rows can't be updated or deleted
 - a transaction can be reversed only once, and has at most one outbox event
+- a hold ends only once: captured or released, never both
 - API keys can be stored only as SHA-256 hashes
 
 *External funding* is the only account allowed to go negative. It stands for money entering from outside, so the sum of all balances is always zero.
@@ -174,10 +175,20 @@ Each one needs an automated test that proves it.
 - Amounts are positive whole paise. One transfer is at most ₹10,00,000 (configurable).
 - An account can't transfer to itself. Frozen or closed accounts can't send or receive.
 - A hold names its destination account when it is created; a capture pays that account.
-- A hold can be captured only while active, for at most its amount. A partial capture releases the rest.
-- Holds expire after 7 days by default. A scheduled job releases them.
+- A hold can be captured only while active, for at most its amount and only once. A partial capture releases the rest.
+- The transfer limit applies to holds too. Only the owner of the held account can create, capture or release a hold.
+- Holds expire after 7 days by default. A job releases them within a minute, and an expired hold can't be captured even before the job reaches it.
+- A frozen account can't create or capture holds, but its holds can still be released, because no money leaves it.
 - A transfer can be reversed once, and only if the receiving account still has the money available. Both accounts must be active, so a frozen account has to be unfrozen first.
 - Scheduled jobs that were missed while the app was down or asleep run at the next startup.
+
+### Idempotency
+
+- The key, the money movement and the stored response are saved in one database transaction, so a crash can't separate them.
+- Copies that arrive together wait for the first one, then get its response. A repeat has the header `Idempotent-Replayed: true`.
+- Refusals such as `INSUFFICIENT_FUNDS` are stored too: to try again after adding money, send a new key. Requests stopped earlier (invalid fields, no access to the endpoint) and unexpected errors are not stored, so the same key can be used again.
+- Formatting and field order don't matter, but a different value or endpoint returns `IDEMPOTENCY_KEY_REUSED`. Each client has its own keys.
+- An hourly job deletes expired keys.
 
 ### Concurrency
 
@@ -188,7 +199,7 @@ Each one needs an automated test that proves it.
 ### Events
 
 - **Types:** `TransferPosted`, `TransferReversed`, `DepositPosted`, `HoldCreated`, `HoldCaptured`, `HoldReleased`.
-- **Payload:** event ID, type, transaction ID, account IDs, amount in paise, timestamp and schema version. The event ID is the outbox row's ID, added when the event is published.
+- **Payload:** event ID, type, transaction ID, account IDs, amount in paise, timestamp and schema version, plus the hold ID for holds. The event ID is the outbox row's ID, added when the event is published.
 - **Publishing:** workers claim rows with `FOR UPDATE SKIP LOCKED`, so several can run side by side.
 - **Ordering:** each event is keyed by the account the money leaves (for a deposit, the account that receives it). A worker takes an event only when no earlier unsent event has the same key, so events with the same key are sent in order. A transfer has one event, so order is not promised for the receiving account.
 - **Failures:** retries with exponential backoff. After 10 failed attempts the event goes to a dead-letter topic and an alert metric rises.
@@ -333,6 +344,8 @@ DEMO_API_KEY=
 
 # Optional: the largest transfer; 100000000 paise = ₹10,00,000
 LEDGER_MAX_TRANSFER_PAISE=100000000
+# Optional: days until a hold expires
+LEDGER_HOLD_EXPIRY_DAYS=7
 
 # Planned; each is added to .env.example in the step that needs it
 # row or optimistic
@@ -340,7 +353,6 @@ LEDGER_LOCKING_STRATEGY=row
 # kafka, or in-process for the live demo
 LEDGER_EVENT_PUBLISHER=kafka
 KAFKA_BOOTSTRAP_SERVERS=localhost:9092
-LEDGER_HOLD_EXPIRY_DAYS=7
 LEDGER_RATE_LIMIT_PER_MINUTE=100
 ```
 
@@ -375,7 +387,7 @@ Expected response (`201 Created`, IDs shortened):
 }
 ```
 
-Sending the same request again with the same key returns this same response and moves no money.
+Sending the same request again with the same key returns this same response and moves no money. For a new transfer, use a new key: `-H "Idempotency-Key: $(uuidgen)"`.
 
 ### Live demo
 
@@ -484,11 +496,11 @@ Work from top to bottom. A step is done when its "Done when" check passes **and*
 | 1 | Project setup: Spring Boot app class, profiles, Docker Compose with PostgreSQL, `.gitignore`, `.env.example`, CI with secret scanning | The app starts, `/actuator/health` is up, CI is green | ✅ Done: 11 tests; CI green |
 | 2 | Flyway schema for the core tables, and the External funding account | Migrations run on an empty database in Testcontainers | ✅ Done: 33 tests in total; CI green. Added `transaction_id` to `outbox_events`, so the database can refuse a second event |
 | 3 | Accounts, deposits and transfers with row locking; the outbox row is saved in the same transaction | Invariants 1–5 and 7 have passing tests; opposite transfers don't deadlock | ✅ Done: 64 tests in total; CI green. The concurrency tests were checked by breaking the locking on purpose: they fail without the row lock, and deadlock when accounts are locked in the wrong order |
-| 4 | Validation, error format and Swagger UI | Contract tests cover every endpoint and error code so far | 🟡 Built, 105 tests pass in total; waiting for CI |
+| 4 | Validation, error format and Swagger UI | Contract tests cover every endpoint and error code so far | ✅ Done: 105 tests in total; CI green |
 | | **Week 2: safe requests and features** | | |
-| 5 | API keys, roles and account ownership; first admin key from `ADMIN_API_KEY`; remove the temporary `LocalAccessConfig` | A client can't see or use another client's account or an admin route | 🟡 Built, 124 tests pass in total; waiting for CI |
-| 6 | Idempotent requests | 10 parallel copies of a request move money once; a changed body returns 409 | ⬜ To do |
-| 7 | Holds with a destination account: create, capture, release, expiry job | Held money can't be spent; a partial capture releases the rest | ⬜ To do |
+| 5 | API keys, roles and account ownership; first admin key from `ADMIN_API_KEY`; remove the temporary `LocalAccessConfig` | A client can't see or use another client's account or an admin route | ✅ Done: 124 tests in total; CI green |
+| 6 | Idempotent requests | 10 parallel copies of a request move money once; a changed body returns 409 | 🟡 Built, 141 tests pass in total; waiting for CI |
+| 7 | Holds with a destination account: create, capture, release, expiry job | Held money can't be spent; a partial capture releases the rest | 🟡 Built, 167 tests pass in total; waiting for CI. Added `hold_id` to `transactions`, so each hold can be traced and the database can refuse a second ending |
 | 8 | Reversals | A second reversal is refused, as is one the receiver can't cover or that involves a frozen account | ⬜ To do |
 | 9 | Statements | Pages have no gaps or repeats while new entries arrive; running balances are right | ⬜ To do |
 | | **Week 3: concurrency and events** | | |

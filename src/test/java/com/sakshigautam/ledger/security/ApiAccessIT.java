@@ -118,7 +118,7 @@ class ApiAccessIT {
     }
 
     private MvcTestResult post(String key, String path, String json) {
-        return mvc.post().uri("/api/v1" + path).header("X-API-Key", key)
+        return mvc.post().uri("/api/v1" + path).header("X-API-Key", key).header("Idempotency-Key", UUID.randomUUID())
                 .contentType(MediaType.APPLICATION_JSON).content(json).exchange();
     }
 

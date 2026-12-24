@@ -38,6 +38,26 @@ public class PostingService {
     @Transactional(propagation = Propagation.MANDATORY)
     public PostedTransaction move(TransactionType type, EventType eventType, Account from, Account to,
             long amountPaise, String reference, UUID eventKey) {
+        return move(type, eventType, from, to, amountPaise, reference, eventKey, null);
+    }
+
+    /** Pays out a hold. The caller has already freed the reserved money on the sending account. */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public PostedTransaction captureHold(UUID holdId, Account from, Account to, long amountPaise) {
+        return move(TransactionType.CAPTURE, EventType.HoldCaptured, from, to, amountPaise, null, from.getId(), holdId);
+    }
+
+    /** Records that money was reserved or freed. None moves, so there are no entries. */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void recordHoldChange(TransactionType type, EventType eventType, UUID holdId, List<UUID> accountIds,
+            long amountPaise, String reference) {
+        Instant now = Instant.now().truncatedTo(ChronoUnit.MICROS);
+        UUID id = transactions.save(new LedgerTransaction(type, reference, holdId, now)).getId();
+        outbox.add(new LedgerEvent(eventType, id, holdId, accountIds, amountPaise, now), accountIds.getFirst());
+    }
+
+    private PostedTransaction move(TransactionType type, EventType eventType, Account from, Account to,
+            long amountPaise, String reference, UUID eventKey, UUID holdId) {
         if (amountPaise <= 0 || from == to) {
             throw new IllegalArgumentException("A movement needs a positive amount and two different accounts");
         }
@@ -45,10 +65,11 @@ public class PostingService {
         to.apply(amountPaise);
 
         Instant now = Instant.now().truncatedTo(ChronoUnit.MICROS);   // PostgreSQL's precision
-        UUID id = transactions.save(new LedgerTransaction(type, reference, now)).getId();
+        UUID id = transactions.save(new LedgerTransaction(type, reference, holdId, now)).getId();
         entries.save(new Entry(id, from.getId(), -amountPaise, now));
         entries.save(new Entry(id, to.getId(), amountPaise, now));
-        outbox.add(new LedgerEvent(eventType, id, List.of(from.getId(), to.getId()), amountPaise, now), eventKey);
+        outbox.add(new LedgerEvent(eventType, id, holdId, List.of(from.getId(), to.getId()), amountPaise, now),
+                eventKey);
 
         return new PostedTransaction(id, now, List.of(
                 new PostedTransaction.Line(from.getId(), -amountPaise),

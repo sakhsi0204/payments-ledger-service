@@ -58,7 +58,8 @@ class ApiContractIT {
     @ParameterizedTest
     @CsvSource({
         "GET,  /accounts/{id}", "POST, /accounts/{id}/freeze", "POST, /accounts/{id}/unfreeze",
-        "POST, /accounts/{id}/close", "GET, /transfers/{id}"
+        "POST, /accounts/{id}/close", "GET, /transfers/{id}",
+        "POST, /holds/{id}/capture", "POST, /holds/{id}/release"
     })
     void unknownAndMalformedIds(String method, String path) {
         refused(send(method, path.replace("{id}", ANY_ID), null), 404, "NOT_FOUND");
@@ -166,6 +167,7 @@ class ApiContractIT {
         assertThat(operations().keySet()).containsExactlyInAnyOrder(
                 "post /api/v1/accounts", "get /api/v1/accounts/{id}", "post /api/v1/accounts/{id}/freeze",
                 "post /api/v1/accounts/{id}/unfreeze", "post /api/v1/accounts/{id}/close",
+                "post /api/v1/holds", "post /api/v1/holds/{id}/capture", "post /api/v1/holds/{id}/release",
                 "post /api/v1/deposits", "post /api/v1/transfers", "get /api/v1/transfers/{id}");
     }
 
@@ -178,7 +180,8 @@ class ApiContractIT {
             assertThat(name.equals("post /api/v1/accounts") || responses.containsKey("403")).as(name).isTrue();
             assertThat(map(responses.get("401"))).as(name).containsEntry("description", "UNAUTHENTICATED");
             if (operation.get("parameters") instanceof List<?> parameters) {
-                assertThat(parameters).as(name + " must not show the signed-in client").hasSize(1);
+                assertThat(parameters).as(name + " must not show the signed-in client")
+                        .extracting(parameter -> map(parameter).get("name")).isSubsetOf("id", "Idempotency-Key");
             }
         });
         Map<String, Object> transfer = map(operations().get("post /api/v1/transfers").get("responses"));
@@ -210,7 +213,7 @@ class ApiContractIT {
 
     private MvcTestResult send(String method, String path, String json) {
         var request = mvc.method(HttpMethod.valueOf(method)).uri("/api/v1" + path)
-                .header("X-API-Key", ledger.keyFor(path));
+                .header("X-API-Key", ledger.keyFor(path)).header("Idempotency-Key", UUID.randomUUID());
         if (json != null) {
             request.contentType(MediaType.APPLICATION_JSON).content(json);
         }

@@ -7,5 +7,5 @@ import org.springframework.validation.annotation.Validated;
 /** Business limits, set under "ledger" in application.yml. */
 @Validated
 @ConfigurationProperties("ledger")
-public record LedgerProperties(@Positive long maxTransferPaise) {
+public record LedgerProperties(@Positive long maxTransferPaise, @Positive int holdExpiryDays) {
 }
