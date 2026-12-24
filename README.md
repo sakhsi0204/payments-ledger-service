@@ -1,0 +1,488 @@
+# Payments Ledger Service
+
+A **payments backend that moves money between accounts using double-entry bookkeeping**. It is built to prove that it never loses, duplicates or invents money, even under concurrent load, client retries and crashes.
+
+It is one Java / Spring Boot application with a PostgreSQL database. Every money movement is written as balanced ledger entries, and its event is saved in the same database transaction, then published to Kafka.
+
+Correctness is **tested, not assumed**: the project includes a 1,000,000-transfer stress test, a crash-recovery test, a reconciliation job that checks the books, and a benchmark of two locking strategies.
+
+> **Status: not built yet.** This README describes the finished project and doubles as the guide for building it. Progress is tracked in the [Build log](#build-log); results tables stay empty until they are measured.
+
+---
+
+## Features
+
+- **Accounts:** create, view, freeze, unfreeze and close (only when the balance is zero).
+- **Deposits:** an admin adds money to an account from a system account called *External funding*.
+- **Transfers:** move money between two accounts atomically; refused if the available balance is too low.
+- **Holds:** reserve money now and charge it later. Reserved money can't be spent elsewhere.
+- **Capture, release and expiry:** charge all or part of a hold (the rest is released), cancel it, or let a scheduled job release it after 7 days.
+- **Reversals:** undo a transfer by posting the opposite entries, linked to the original. Nothing is ever deleted.
+- **Statements:** an account's entries, paginated, with a running balance and date filters.
+- **Idempotent requests:** every request that moves money needs an `Idempotency-Key`; a repeat returns the stored response instead of moving money again.
+- **Events:** every money movement publishes an event through a transactional outbox to Kafka. A notifications consumer records one notification per event and skips duplicates.
+- **Reconciliation:** a nightly and on-demand check that the books balance, with a stored report.
+- **Two locking strategies:** row locking or optimistic locking, chosen by one setting so both can be benchmarked.
+- **Security:** hashed API keys, client and admin roles, and a rate limit per key.
+- **Monitoring:** Prometheus metrics, a Grafana dashboard and structured JSON logs.
+- **Live demo:** Swagger UI with a public demo key and sample data.
+
+**Out of scope:** real money, UPI or bank integration; KYC, sign-up and passwords; multiple currencies; a full web frontend (Swagger UI is the interface); microservices; a mobile app.
+
+---
+
+## Architecture
+
+```mermaid
+flowchart LR
+    C["API client<br/>Swagger UI, k6"] -->|"HTTPS + API key"| API["Spring Boot API<br/>auth, rate limit, idempotency"]
+    API --> L["Ledger service<br/>locks accounts in ID order"]
+    L -->|"entries + outbox event<br/>in one transaction"| DB[("PostgreSQL")]
+    DB -->|"unsent events"| P["Outbox publisher"]
+    P --> K["Kafka<br/>ledger.events"]
+    P -->|"after 10 failures"| DLT["Dead-letter topic"]
+    K --> N["Notifications consumer<br/>skips duplicates"]
+    R["Reconciliation job<br/>nightly 02:00 IST + on demand"] --> DB
+    M["Prometheus + Grafana"] -->|"scrapes metrics"| API
+```
+
+**Flow of a transfer:**
+1. **Check the request:** authenticate the API key, apply the rate limit, validate the body, and look up the `Idempotency-Key`. If the key was already used for the same request, return the stored response.
+2. **Move the money:** in one database transaction, lock both accounts in ascending ID order, check status and available balance, write one debit and one credit entry, update the cached balances, and save the outbox event and the idempotent response.
+3. **Publish the event:** a background worker picks up unsent outbox rows, sends them to Kafka and marks them published. If the app crashes in between, the event is sent after restart.
+4. **Check the books:** reconciliation recomputes balances from the entries and reports any mismatch. It never changes a balance.
+
+The free live server has no Kafka, so a setting switches to an in-process publisher that reads the same outbox.
+
+---
+
+## Tech Stack
+
+| Layer | Tools |
+|---|---|
+| Language | Java 25 (LTS) |
+| Framework | Spring Boot 4.2, Spring MVC |
+| Build | Maven, through the included wrapper (`./mvnw`) |
+| Database | PostgreSQL 18, Spring Data JPA (Hibernate 7), Flyway 12 migrations |
+| Events | Apache Kafka 4.4 (no ZooKeeper), Spring for Apache Kafka, transactional outbox |
+| Security | Spring Security 7 (API keys), Bucket4j 8 (rate limiting), Bean Validation |
+| API docs | springdoc-openapi 3 (Swagger UI) |
+| Monitoring | Micrometer, Prometheus 3, Grafana 13 |
+| Testing | JUnit 6, AssertJ, MockMvc, Testcontainers 2, JaCoCo |
+| Load testing | k6 2 |
+| Local environment | Docker Compose, on Colima (macOS) |
+| CI | GitHub Actions, Dependabot, secret scanning |
+| Live demo | Render (app) + Neon (PostgreSQL), both on free plans |
+
+**Why these versions:**
+- **Java 25** is the newest long-term-support release. Java 27 is newer but short-lived.
+- **Spring Boot 4.2** gets free updates until December 2027. Free support for 3.5, the last 3.x version, ended in June 2026.
+- **PostgreSQL 18** is supported until 2030 and is Neon's default, so local and live match. Version 19 is only a month old.
+- **Random-sequence tests use plain JUnit** with fixed, logged seeds. jqwik, the usual library, is in maintenance mode and targets JUnit 5, while Spring Boot 4.2 uses JUnit 6.
+- **Colima** runs Docker containers without Docker Desktop and uses less memory.
+
+Java library versions live in [pom.xml](pom.xml); most are set by Spring Boot, so they are tested together. Command-line tools are in [requirements.txt](requirements.txt).
+
+---
+
+## Project Structure
+
+Planned layout; adjust it here if the code ends up different.
+
+```
+project2/
+├── src/main/java/com/sakshigautam/ledger/
+│   ├── account/          # accounts: create, freeze, close, statements
+│   ├── transfer/         # deposits, transfers, reversals
+│   ├── hold/             # holds, capture, release, expiry job
+│   ├── posting/          # ledger core: writes entries, both locking strategies
+│   ├── idempotency/      # stored responses for repeated requests
+│   ├── outbox/           # outbox rows, publisher (Kafka or in-process)
+│   ├── notification/     # event consumer, duplicate skipping
+│   ├── reconciliation/   # balance checks and stored reports
+│   ├── security/         # API keys, roles, rate limiting
+│   ├── common/           # error format, configuration, request IDs
+│   └── demo/             # sample data for the live demo
+├── src/main/resources/
+│   ├── application.yml   # plus one file per profile: local, test, demo
+│   └── db/migration/     # Flyway SQL migrations
+├── src/test/java/        # unit, integration, contract, random-sequence, stress tests
+├── load-tests/           # k6 scripts
+├── monitoring/           # Prometheus settings, Grafana dashboard (JSON)
+├── docs/adr/             # decision records
+├── .github/workflows/    # CI, plus a manual stress/load workflow
+├── docker-compose.yml    # app, PostgreSQL, Kafka, Prometheus, Grafana
+├── Dockerfile
+├── pom.xml               # Java dependencies and build
+├── mvnw, .mvn/           # Maven wrapper, no Maven install needed
+├── requirements.txt      # command-line tools to install (Homebrew)
+├── .env.example
+├── LICENSE
+└── README.md
+```
+
+---
+
+## Data Model
+
+All amounts are whole **paise** stored as `bigint` (₹1 = 100 paise). No floating-point type is used anywhere.
+
+| Table | Key fields | Purpose |
+|---|---|---|
+| `accounts` | id (UUID), owner_client_id, name, kind (`CUSTOMER`, `SYSTEM`), status (`ACTIVE`, `FROZEN`, `CLOSED`), balance_paise, held_paise, version, created_at | One row per account; the balance is a cached total of its entries |
+| `transactions` | id, type (`DEPOSIT`, `TRANSFER`, `HOLD`, `CAPTURE`, `RELEASE`, `REVERSAL`), reference, reverses_id, created_at | One row per money movement. `HOLD` and `RELEASE` only change the held amount, so they have no entries |
+| `entries` | id, transaction_id, account_id, amount_paise (negative = debit), created_at | The double-entry lines; each transaction's lines sum to zero |
+| `holds` | id, account_id, destination_account_id, amount_paise, captured_paise, status (`ACTIVE`, `CAPTURED`, `RELEASED`, `EXPIRED`), expires_at | Money reserved but not yet moved, and the account that receives it on capture |
+| `idempotency_keys` | client_id + key (unique), request_hash, response_status, response_body, expires_at | Stored results, so a retry gets the same answer |
+| `outbox_events` | id, event_type, aggregate_id (the account used as the Kafka key), payload (jsonb), created_at, published_at, attempts | Events saved with the money movement |
+| `processed_events` | event_id, consumer, processed_at | Lets a consumer skip events it has handled |
+| `notifications` | id, event_id (unique), account_id, message, created_at | One notification per event, written by the consumer |
+| `api_clients` | id, name, key_hash, role (`CLIENT`, `ADMIN`), rate_limit | API keys, stored only as hashes |
+| `reconciliation_runs` | id, started_at, finished_at, accounts_checked, mismatches, details (jsonb) | History of every reconciliation |
+
+*External funding* is the only account allowed to go negative. It stands for money entering from outside, so the sum of all balances is always zero.
+
+---
+
+## Rules That Must Always Hold
+
+Check every change against this section.
+
+### Invariants
+
+Each one needs an automated test that proves it.
+
+1. The entries of every transaction sum to zero.
+2. The entries of all accounts together sum to zero.
+3. Each account's cached balance equals the sum of its entries.
+4. A customer account's available balance (balance minus active holds) never goes below zero.
+5. Entries are never updated or deleted; mistakes are fixed with a reversal.
+6. The same `Idempotency-Key` from the same client moves money at most once and always returns the same response (keys are kept for 24 hours).
+7. Every committed money movement has exactly one outbox event, written in the same database transaction.
+
+### Business rules
+
+- Amounts are positive whole paise. One transfer is at most ₹10,00,000 (configurable).
+- An account can't transfer to itself. Frozen or closed accounts can't send or receive.
+- A hold names its destination account when it is created; a capture pays that account.
+- A hold can be captured only while active, for at most its amount. A partial capture releases the rest.
+- Holds expire after 7 days by default. A scheduled job releases them.
+- A transfer can be reversed once, and only if the receiving account still has the money available. Both accounts must be active, so a frozen account has to be unfrozen first.
+- Scheduled jobs that were missed while the app was down or asleep run at the next startup.
+
+### Concurrency
+
+- Accounts are always locked in ascending ID order, so two opposite transfers can't deadlock.
+- **Row locking** uses `SELECT … FOR UPDATE`. **Optimistic locking** uses the `version` column and retries up to 3 times with backoff, then returns `CONCURRENT_UPDATE`.
+- Isolation level and retry behaviour are documented and tested, including on one "hot" account that most transfers hit.
+
+### Events
+
+- **Types:** `TransferPosted`, `TransferReversed`, `DepositPosted`, `HoldCreated`, `HoldCaptured`, `HoldReleased`.
+- **Payload:** event ID, type, transaction ID, account IDs, amount in paise, timestamp and schema version.
+- **Publishing:** workers claim rows with `FOR UPDATE SKIP LOCKED`, so several can run side by side.
+- **Ordering:** each event is keyed by the account the money leaves (for a deposit, the account that receives it). A worker takes an event only when no earlier unsent event has the same key, so events with the same key are sent in order. A transfer has one event, so order is not promised for the receiving account.
+- **Failures:** retries with exponential backoff. After 10 failed attempts the event goes to a dead-letter topic and an alert metric rises.
+
+### Reconciliation checks
+
+1. Every transaction's entries sum to zero.
+2. All entries together sum to zero.
+3. Each cached balance equals the sum of that account's entries.
+4. Each cached held amount equals the sum of that account's active holds.
+5. No customer account has a negative available balance.
+6. Every transaction has an outbox event.
+
+### Security
+
+- API keys are stored only as SHA-256 hashes. The first admin key is created at startup from `ADMIN_API_KEY`; the sample-data seeder creates the demo client key.
+- Clients see and use only their own accounts.
+- The default limit is 100 requests per minute per key; over it, the API returns 429 with `Retry-After`.
+- Every request body is validated, and unknown fields are rejected.
+- Secrets come only from environment variables. `.env` is never committed, and the admin key is never published.
+
+---
+
+## API
+
+REST over JSON under `/api/v1`, with interactive docs at `/swagger-ui`. Every API request needs an `X-API-Key` header; requests that move money also need an `Idempotency-Key`.
+
+| Method | Path | Purpose | Role |
+|---|---|---|---|
+| POST | `/accounts` | Create an account | Client |
+| GET | `/accounts/{id}` | Details, balance and available balance | Client (own) |
+| GET | `/accounts/{id}/statement?cursor=&limit=&from=&to=` | Paginated entries with running balance | Client (own) |
+| POST | `/accounts/{id}/freeze`, `/unfreeze`, `/close` | Change account status | Admin |
+| POST | `/deposits` | Add money from External funding | Admin |
+| POST | `/transfers` | Move money between two accounts | Client |
+| GET | `/transfers/{id}` | A transfer and its entries | Client (own) |
+| POST | `/transfers/{id}/reverse` | Reverse a transfer | Admin |
+| POST | `/holds` | Reserve money | Client |
+| POST | `/holds/{id}/capture` | Charge all or part of a hold | Client |
+| POST | `/holds/{id}/release` | Cancel a hold | Client |
+| POST | `/admin/reconciliation` | Run reconciliation now | Admin |
+| GET | `/admin/reconciliation/latest` | Latest reconciliation report | Admin |
+
+`/actuator/health` is public and `/actuator/prometheus` is restricted; both sit outside `/api/v1`.
+
+**Errors** use the problem-details JSON format (RFC 9457), each with a stable `code`:
+
+| HTTP | Code | When |
+|---|---|---|
+| 400 | `VALIDATION_FAILED` | Missing field or `Idempotency-Key`, amount not positive, same account on both sides |
+| 401 | `UNAUTHENTICATED` | Missing or unknown API key |
+| 403 | `FORBIDDEN` | Account belongs to another client, or admin route |
+| 404 | `NOT_FOUND` | Unknown account, transfer or hold |
+| 409 | `IDEMPOTENCY_KEY_REUSED` | Same key sent with a different request body |
+| 409 | `ALREADY_REVERSED` | Transfer was already reversed |
+| 409 | `BALANCE_NOT_ZERO` | Closing an account that still has money |
+| 409 | `CONCURRENT_UPDATE` | Optimistic locking ran out of retries; safe to send again with the same key |
+| 422 | `INSUFFICIENT_FUNDS` | Available balance too low |
+| 422 | `ACCOUNT_NOT_ACTIVE` | Account is frozen or closed |
+| 422 | `HOLD_NOT_ACTIVE` | Hold already captured, released or expired |
+| 429 | `RATE_LIMITED` | Too many requests for this API key |
+
+---
+
+## Setup
+
+### Tools (macOS)
+
+```bash
+git clone https://github.com/sakhsi0204/project2.git
+cd project2
+brew install $(grep -v '^#' requirements.txt)   # Java 25, Docker tools, Colima, k6
+
+# Let macOS find Java 25, and Docker find Compose (no sudo needed)
+mkdir -p ~/Library/Java/JavaVirtualMachines ~/.docker/cli-plugins
+ln -sfn "$(brew --prefix)/opt/openjdk@25/libexec/openjdk.jdk" ~/Library/Java/JavaVirtualMachines/openjdk-25.jdk
+ln -sfn "$(brew --prefix)/opt/docker-compose/bin/docker-compose" ~/.docker/cli-plugins/docker-compose
+
+# First start only: creates the virtual machine that runs Docker
+colima start --cpu 4 --memory 4 --disk 30 --network-address
+```
+
+After that, `colima start` before working and `colima stop` afterwards, which frees the 4 GB of memory it uses.
+
+Tests start their own PostgreSQL and Kafka containers. Testcontainers needs to know where Colima's Docker is, so add these lines to `~/.zshrc`:
+
+```bash
+export JAVA_HOME=$(/usr/libexec/java_home -v 25)
+export DOCKER_HOST="unix://$HOME/.colima/default/docker.sock"
+export TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE=/var/run/docker.sock
+```
+
+### Run
+
+*Planned: these commands work once the matching steps in the [Build log](#build-log) are done.*
+
+```bash
+cp .env.example .env        # then set the passwords and keys
+docker compose up           # app, PostgreSQL, Kafka, Prometheus, Grafana
+```
+
+Then open Swagger UI at http://localhost:8080/swagger-ui.
+
+### Configuration (`.env`)
+
+Proposed names; keep this list matched to `.env.example`.
+
+```ini
+SPRING_PROFILES_ACTIVE=local        # local / test / demo
+DB_URL=jdbc:postgresql://localhost:5432/ledger
+DB_USER=ledger
+DB_PASSWORD=change-me
+ADMIN_API_KEY=change-me             # first admin key; only its hash is stored
+DEMO_API_KEY=change-me              # client key for the sample accounts
+
+LEDGER_LOCKING_STRATEGY=row         # row / optimistic
+LEDGER_EVENT_PUBLISHER=kafka        # kafka / in-process (live demo)
+KAFKA_BOOTSTRAP_SERVERS=localhost:9092
+
+LEDGER_MAX_TRANSFER_PAISE=100000000 # ₹10,00,000
+LEDGER_HOLD_EXPIRY_DAYS=7
+LEDGER_RATE_LIMIT_PER_MINUTE=100
+```
+
+---
+
+## Usage
+
+### Make a transfer
+
+```bash
+curl -X POST http://localhost:8080/api/v1/transfers \
+  -H "X-API-Key: $API_KEY" \
+  -H "Idempotency-Key: 7f3c2a10-9b1e-4c55-8d0a-2e6f1b4c9d21" \
+  -H "Content-Type: application/json" \
+  -d '{"fromAccountId": "a1…", "toAccountId": "b2…", "amountPaise": 150000, "reference": "rent-dec"}'
+```
+
+Expected response (`201 Created`, IDs shortened):
+
+```json
+{
+  "transferId": "t9…",
+  "status": "POSTED",
+  "amountPaise": 150000,
+  "entries": [
+    { "accountId": "a1…", "amountPaise": -150000 },
+    { "accountId": "b2…", "amountPaise": 150000 }
+  ],
+  "createdAt": "2027-01-20T10:15:30Z"
+}
+```
+
+Sending the same request again with the same key returns this same response and moves no money.
+
+### Live demo
+
+*Not deployed yet. The link and public demo key go here.* The free server sleeps after 15 minutes idle, so the first request can take up to a minute.
+
+### Monitoring
+
+The Grafana dashboard loads automatically in Docker Compose and turns red when reconciliation finds a mismatch.
+
+| Metric | Shows |
+|---|---|
+| `ledger_transfers_total` | Transfers, by result |
+| `ledger_transfer_latency_seconds` | Transfer latency |
+| `ledger_lock_retries_total` | Retries caused by lock conflicts |
+| `ledger_idempotent_replays_total` | Repeated requests answered from storage |
+| `ledger_outbox_lag_seconds` | Time from commit to publish |
+| `ledger_outbox_dead_letters_total` | Events that failed 10 times |
+| `ledger_reconciliation_mismatches` | Mismatches in the last run; 0 is healthy |
+
+---
+
+## Testing
+
+| Test type | Tools | What it proves |
+|---|---|---|
+| Unit | JUnit, AssertJ | Business rules: limits, holds, reversals, validation |
+| Integration | Testcontainers, Spring Boot Test | The full path from API to database to event, on real PostgreSQL and Kafka |
+| API contract | MockMvc | Every endpoint's status codes and error codes |
+| Random sequences | JUnit with logged seeds | Thousands of random operation sequences never break an invariant |
+| Concurrency stress | JUnit, 64 threads | Zero drift and no deadlocks with both locking strategies |
+| Idempotency | Parallel duplicate requests | One movement, identical responses, 409 for a changed body |
+| Crash recovery | Fault injected between commit and publish | The event is delivered after restart, with no duplicate notification |
+| Load | k6 | The throughput and latency numbers below |
+
+CI runs the unit, integration, contract and random-sequence tests on every push and reports coverage (target: at least 80% on the ledger logic). The long stress and load tests run in a separate workflow started by hand.
+
+---
+
+## Results
+
+**Nothing has been measured yet.** Fill in the real numbers, whatever they are, along with the hardware used. Measure on a laptop with Docker; the live server is for trying the API, not for benchmarks.
+
+### Correctness
+
+| Test | Setup | Target | Result |
+|---|---|---|---|
+| Stress, row locking | 1,000,000 random transfers, 1,000 accounts, 64 threads | Zero drift, 0 mismatches | — |
+| Stress, optimistic locking | Same | Zero drift, 0 mismatches | — |
+| Duplicate requests | Each request sent 10 times with the same key | Money moves exactly once | — |
+| Crash recovery | App killed between commit and publish | Event published after restart, handled once | — |
+
+### Performance
+
+k6, 100 virtual users, 5 minutes. **Targets:** at least 500 transfers/sec, p95 under 50 ms, and outbox lag p95 under 2 s from commit to Kafka. The targets apply to the spread-out load; the hot-account runs are for comparison.
+
+| Load | Locking | Transfers/sec | p50 | p95 | p99 | Retries | Errors | Outbox lag p95 |
+|---|---|---|---|---|---|---|---|---|
+| Spread across accounts | Row | — | — | — | — | — | — | — |
+| Spread across accounts | Optimistic | — | — | — | — | — | — | — |
+| 50% on one hot account | Row | — | — | — | — | — | — | — |
+| 50% on one hot account | Optimistic | — | — | — | — | — | — | — |
+
+---
+
+## Design Decisions
+
+The first three each get a decision record in `docs/adr/`.
+
+- **Why whole paise?** Floating-point numbers can't represent most decimal amounts exactly, so small errors build up. Integers are exact.
+- **Why two locking strategies?** Row locking makes competing transfers wait; optimistic locking lets them proceed and retries on conflict. Which is better depends on how often transfers hit the same account, so the project measures both. The default will be chosen from the results.
+- **Why an outbox?** The database and Kafka can't commit together. Publishing directly could lose an event after a crash, or announce a transfer that was rolled back. Saving the event with the entries avoids both. An event may be sent twice, so consumers skip duplicates.
+- **Why double-entry bookkeeping?** Every movement has two sides that sum to zero, so missing or invented money shows up as a non-zero total.
+- **Why cache the balance?** Summing every entry on each request gets slower as history grows. The cached balance is fast, and reconciliation checks it against the entries.
+- **Why reversals instead of deletes?** The history stays complete: both the mistake and its correction remain visible.
+- **Why one application?** Keeping the ledger in one database lets a transfer be a single local transaction. Microservices would add distributed failures without helping the goal.
+
+---
+
+## Limitations
+
+These apply to the finished design.
+
+- Not for real money: there is no bank, UPI or KYC integration.
+- One currency only (Indian rupees).
+- All writes go through one PostgreSQL database, which limits throughput. Transfers on one hot account can't run in parallel.
+- The live demo uses the in-process publisher, so it doesn't show Kafka.
+- Idempotency keys expire after 24 hours; a retry after that counts as a new request.
+- Reconciliation reports problems but doesn't fix them.
+
+---
+
+## Build log
+
+Work from top to bottom. A step is done when its "Done when" check passes **and** its tests run in CI. Then mark it ✅ and note anything learned, as well as any change to the sections above. The whole project is planned at about 5 weeks of part-time work.
+
+| # | Component | Done when | Status |
+|---|---|---|---|
+| | **Week 1: ledger core** | | |
+| 1 | Project setup: Spring Boot app class, profiles, Docker Compose with PostgreSQL, `.gitignore`, `.env.example`, CI with secret scanning, Dependabot | The app starts, `/actuator/health` is up, CI is green | ⬜ To do |
+| 2 | Flyway schema for the core tables, and the External funding account | Migrations run on an empty database in Testcontainers | ⬜ To do |
+| 3 | Accounts, deposits and transfers with row locking; the outbox row is saved in the same transaction | Invariants 1–5 and 7 have passing tests; opposite transfers don't deadlock | ⬜ To do |
+| 4 | Validation, error format and Swagger UI | Contract tests cover every endpoint and error code so far | ⬜ To do |
+| | **Week 2: safe requests and features** | | |
+| 5 | API keys, roles and account ownership; first admin key from `ADMIN_API_KEY` | A client can't see or use another client's account or an admin route | ⬜ To do |
+| 6 | Idempotent requests | 10 parallel copies of a request move money once; a changed body returns 409 | ⬜ To do |
+| 7 | Holds with a destination account: create, capture, release, expiry job | Held money can't be spent; a partial capture releases the rest | ⬜ To do |
+| 8 | Reversals | A second reversal is refused, as is one the receiver can't cover or that involves a frozen account | ⬜ To do |
+| 9 | Statements | Pages have no gaps or repeats while new entries arrive; running balances are right | ⬜ To do |
+| | **Week 3: concurrency and events** | | |
+| 10 | Optimistic locking and the strategy setting | The same test suite passes with both strategies | ⬜ To do |
+| 11 | Random-sequence tests and the 1,000,000-transfer stress test | Zero drift with both strategies | ⬜ To do |
+| 12 | Outbox publisher: Kafka and in-process, retries, dead-letter topic | Events reach Kafka; with several workers, events with the same key stay in order and none is sent twice in normal operation | ⬜ To do |
+| 13 | Notifications consumer and table, crash-recovery test | An event survives a crash and produces one notification | ⬜ To do |
+| | **Week 4: checks and monitoring** | | |
+| 14 | Reconciliation: nightly, on demand, at startup if a run was missed; stored reports | A deliberately corrupted balance is reported and left unchanged; a missed run happens at startup | ⬜ To do |
+| 15 | Rate limiting | Going over the limit returns 429 with `Retry-After` | ⬜ To do |
+| 16 | Metrics, JSON logs with request IDs, Grafana dashboard | The dashboard loads by itself and shows every ledger metric | ⬜ To do |
+| | **Week 5: measure and publish** | | |
+| 17 | k6 load tests for both strategies | The results tables hold real numbers and the hardware used | ⬜ To do |
+| 18 | Live demo on Render + Neon, with sample data | Anyone can make a transfer in Swagger UI with the demo key | ⬜ To do |
+| 19 | Decision records, licence, screenshots, demo GIF, final README | Everything in the checklist below is ticked | ⬜ To do |
+
+### Definition of done
+
+- [ ] Every endpoint in the API table works and appears in Swagger UI
+- [ ] All seven invariants have passing tests
+- [ ] The 1,000,000-transfer stress test passes with zero drift for both locking strategies
+- [ ] Duplicate-request and crash-recovery tests pass
+- [ ] Reconciliation runs nightly and on demand, and stores its report
+- [ ] Events reach Kafka locally, and the consumer skips duplicates
+- [ ] CI is green on every push, with coverage reported
+- [ ] The live demo works on Render + Neon with a public demo key
+- [ ] The Grafana dashboard shows all ledger metrics during a load test
+- [ ] This README has the architecture diagram, real results, a dashboard screenshot and a demo GIF
+- [ ] Three decision records are written
+- [ ] No secret appears anywhere in the Git history
+
+### Stretch goals
+
+Only after everything above is complete:
+
+- A small React + TypeScript admin page: accounts, recent transfers, latest reconciliation
+- Webhooks to clients, signed with HMAC and retried on failure
+- Distributed tracing with OpenTelemetry
+- Kubernetes manifests, tested locally with kind
+- Rebuilding every balance from the entries alone, timed and compared with the cached balances
+
+---
+
+## Author
+
+**Sakshi Gautam**

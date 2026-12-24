@@ -1,0 +1,8 @@
+# Command-line tools for this project (Homebrew packages, not Python ones).
+# Install: brew install $(grep -v '^#' requirements.txt)
+# Java libraries are in pom.xml; Maven downloads them by itself.
+openjdk@25
+colima
+docker
+docker-compose
+k6
