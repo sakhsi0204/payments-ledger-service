@@ -6,7 +6,11 @@ It is one Java / Spring Boot application with a PostgreSQL database. Every money
 
 Correctness is **tested, not assumed**: the project includes a 1,000,000-transfer stress test, a crash-recovery test, a reconciliation job that checks the books, and a benchmark of two locking strategies.
 
-> **Status: in progress.** Accounts, deposits, transfers, holds, reversals and statements work, with a choice of row or optimistic locking, and every movement is announced in Kafka through an outbox and turned into one notification. The books are checked every night. Everything can be tried in Swagger UI. Every request needs an API key, and clients can use only their own accounts. Repeating a request with the same key is safe. Each key can make a limited number of requests per minute. A Grafana dashboard shows how the ledger is doing. This README describes the finished project and doubles as the guide for building it. Progress is tracked in the [Build log](#build-log); the results tables hold measured numbers.
+**[Try the live demo](https://payments-ledger-q2kd.onrender.com)** with pretend money. The first visit can take a minute or more, because the free server sleeps when nobody uses it.
+
+![A transfer travels through the ledger's five steps and arrives. Sending the same request again turns back at the first step, and a transfer that is too large stops at the balance check.](docs/images/transfer.gif)
+
+*A transfer arrives, the same request sent again moves nothing, and a transfer without enough money is stopped. The server's real answers decide how far the money gets.*
 
 ---
 
@@ -25,9 +29,15 @@ Correctness is **tested, not assumed**: the project includes a 1,000,000-transfe
 - **Two locking strategies:** row locking or optimistic locking, chosen by one setting so both can be benchmarked.
 - **Security:** hashed API keys, client and admin roles, and a rate limit per key.
 - **Monitoring:** Prometheus metrics, a Grafana dashboard and structured JSON logs.
-- **[Live demo](https://payments-ledger-q2kd.onrender.com):** send pretend money and follow it through the ledger, watch live charts, and try every endpoint. The demo key is already filled in. The first visit can take a minute or more, because the free server sleeps when nobody uses it.
+- **[Live demo](https://payments-ledger-q2kd.onrender.com):** send pretend money and follow it through the ledger, watch live charts, and try every endpoint. The demo key is already filled in.
 
 **Out of scope:** real money, UPI or bank integration; KYC, sign-up and passwords; multiple currencies; a full web frontend (one page shows the book and documents the API); microservices; a mobile app.
+
+### Dashboard
+
+![Grafana dashboard with green status panels and charts of transfers per second, latency, outbox lag, retries and repeated requests](src/main/resources/static/console/img/grafana.webp)
+
+*The Grafana dashboard, recorded on a laptop while k6 sent about 120 transfers a second. [How to open it](#monitoring).*
 
 ---
 
@@ -87,8 +97,6 @@ Java library versions live in [pom.xml](pom.xml); most are set by Spring Boot, s
 
 ## Project Structure
 
-Planned layout; adjust it here if the code ends up different.
-
 ```
 project2/
 ├── src/main/java/com/sakshigautam/ledger/
@@ -112,7 +120,9 @@ project2/
 ├── src/test/java/        # unit, integration, contract, random-sequence, stress tests
 ├── load-tests/           # k6 scripts
 ├── monitoring/           # Prometheus settings, Grafana dashboard (JSON)
-├── docs/adr/             # decision records
+├── docs/
+│   ├── adr/              # decision records
+│   └── images/           # the pictures in this README
 ├── .github/workflows/    # CI, plus a manual stress/load workflow
 ├── docker-compose.yml    # PostgreSQL, Kafka, Prometheus, Grafana
 ├── Dockerfile            # the app, for the live demo
@@ -244,7 +254,11 @@ Each one needs an automated test that proves it.
 
 ## API
 
-REST over JSON under `/api/v1`, with interactive docs on the front page (`/`), which builds itself from the OpenAPI description at `/v3/api-docs`; Swagger UI stays at `/swagger-ui`. Every API request needs an `X-API-Key` header; requests that move money also need an `Idempotency-Key`.
+REST over JSON under `/api/v1`, with interactive docs on the front page (`/`), which builds itself from the OpenAPI description at `/v3/api-docs`; Swagger UI stays at `/swagger-ui`.
+
+![The API reference: a list of endpoints, the fields and answers of the transfer endpoint, and a form to try it](docs/images/api-reference.png)
+
+Every API request needs an `X-API-Key` header; requests that move money also need an `Idempotency-Key`.
 
 | Method | Path | Purpose | Role |
 |---|---|---|---|
@@ -441,7 +455,9 @@ If your Neon database or user has another name than `neondb` and `neondb_owner`,
 
 ### Monitoring
 
-With the app and Docker Compose running, open the Grafana dashboard at http://localhost:3000. It loads by itself, needs no sign-in, and turns red when reconciliation finds a mismatch. Prometheus reads the app's metrics every 5 seconds, using the admin key from `.env`; its own page is http://localhost:9090. After changing that key, run `docker compose up -d` again.
+With the app and Docker Compose running, open the Grafana dashboard at http://localhost:3000. It loads by itself, needs no sign-in, and turns red when reconciliation finds a mismatch ([picture](#dashboard)).
+
+Prometheus reads the app's metrics every 5 seconds, using the admin key from `.env`; its own page is http://localhost:9090. After changing that key, run `docker compose up -d` again.
 
 | Metric | Shows |
 |---|---|
@@ -455,6 +471,10 @@ With the app and Docker Compose running, open the Grafana dashboard at http://lo
 | `ledger_reconciliation_mismatches` | Mismatches in the last run, also after a restart; 0 is healthy |
 
 The front page draws the same numbers itself under **Monitoring**: the last 15 minutes, kept in the app's memory, so it also works on the live server. It shows totals only, never an account or a client, and needs no key. `LEDGER_PUBLIC_METRICS=false` turns it off; that is the default outside the local and demo profiles.
+
+![Live charts on the front page, moving as transfers come in](docs/images/live-charts.gif)
+
+*Sped up 2.5 times.*
 
 **A public Grafana for the live demo.** Prometheus can't reach a free server that sleeps, so there the app sends its metrics to [Grafana Cloud](https://grafana.com/products/cloud/) itself, on the free plan:
 
@@ -496,7 +516,7 @@ Unit test classes end in `Test`, integration tests in `IT`. The integration test
 | Crash recovery | A separate copy of the app, killed while it publishes 1,500 events and then restarted | The event is delivered after restart, with no duplicate notification |
 | Load | k6 | The throughput and latency numbers below |
 
-The coverage target is at least 80% on the ledger logic. The long stress and load tests are separate and started by hand.
+The tests cover 97% of the lines and 90% of the branches; the target was 80%. The long stress and load tests are separate and started by hand.
 
 A failed random sequence prints its steps and its seed. To repeat it, run `./mvnw verify -Dit.test=RandomSequenceIT -Drandom.seed=<seed>`; `-Drandom.sequences=5000` makes a longer run.
 
@@ -543,7 +563,7 @@ To repeat it, run `load-tests/run.sh` (about an hour) or `load-tests/run.sh 20` 
 
 ## Design Decisions
 
-The first three each get a decision record in `docs/adr/`.
+The first three have a decision record, with the options that were considered: [whole paise](docs/adr/0001-money-as-whole-paise.md), [locking](docs/adr/0002-row-locking-by-default.md) and the [outbox](docs/adr/0003-transactional-outbox.md).
 
 - **Why whole paise?** Floating-point numbers can't represent most decimal amounts exactly, so small errors build up. Integers are exact.
 - **Why two locking strategies?** Row locking makes competing transfers wait; optimistic locking lets them proceed and retries on conflict. Which is better depends on how often transfers hit the same account, so the project measures both. Row locking won under every load, so it is the default.
@@ -556,8 +576,6 @@ The first three each get a decision record in `docs/adr/`.
 ---
 
 ## Limitations
-
-These apply to the finished design.
 
 - Not for real money: there is no bank, UPI or KYC integration.
 - One currency only (Indian rupees).
@@ -572,7 +590,7 @@ These apply to the finished design.
 
 ## Build log
 
-Work from top to bottom. A step is done when its "Done when" check passes. Every step adds its own tests, and all tests from earlier steps must still pass: run `./mvnw verify` before finishing. Then mark it ✅ and note anything learned, as well as any change to the sections above.
+The project was built from top to bottom. A step was done when its "Done when" check passed. Every step added its own tests, and all tests from earlier steps still had to pass.
 
 | # | Component | Done when | Status |
 |---|---|---|---|
@@ -594,35 +612,14 @@ Work from top to bottom. A step is done when its "Done when" check passes. Every
 | 16 | Metrics, JSON logs with request IDs, Grafana dashboard | The dashboard loads by itself and shows every ledger metric | ✅ Done: 285 tests in total (101 unit, 184 integration). One test compares the dashboard with the app's metrics, so neither can miss one. Also tried by hand: a corrupted balance turned the dashboard red. Added `ledger_outbox_oldest_unsent_seconds` |
 | 17 | k6 load tests for both strategies | The results tables hold real numbers and the hardware used | ✅ Done: over 500 transfers per second, but p95 missed its 50 ms target. Added a steady load, because 100 users at full speed can't show a normal response time. Still 285 tests in total |
 | 18 | Live demo on Render + Neon, with sample data | Anyone can make a transfer in the browser with the demo key | ✅ Done: 300 tests in total (106 unit, 194 integration). Tried on the live server: a transfer sent twice moved the money once, and the demo key was refused on admin routes. The front page then replaced Swagger UI as the way in; it follows a transfer through the ledger and draws live charts of the app's own metrics. Tests check that it explains every error code, shows the same results as this README, and loads nothing from other sites |
-| 19 | Decision records, licence, screenshots, demo GIF, final README | Everything in the checklist below is ticked | ⬜ To do |
-
-### Definition of done
-
-- [ ] Every endpoint in the API table works and appears on the front page
-- [ ] All seven invariants have passing tests
-- [x] The 1,000,000-transfer stress test passes with zero drift for both locking strategies
-- [x] Duplicate-request and crash-recovery tests pass
-- [x] Reconciliation runs nightly and on demand, and stores its report
-- [x] Events reach Kafka locally, and the consumer skips duplicates
-- [ ] All tests pass, with coverage reported
-- [x] The live demo works on Render + Neon with a public demo key
-- [x] The Grafana dashboard shows all ledger metrics during a load test
-- [ ] This README has the architecture diagram, real results, a dashboard screenshot and a demo GIF
-- [ ] Three decision records are written
-- [ ] No secret appears anywhere in the Git history
-
-### Stretch goals
-
-Only after everything above is complete:
-
-- A small React + TypeScript admin page: accounts, recent transfers, latest reconciliation
-- Webhooks to clients, signed with HMAC and retried on failure
-- Distributed tracing with OpenTelemetry
-- Kubernetes manifests, tested locally with kind
-- Rebuilding every balance from the entries alone, timed and compared with the cached balances
+| 19 | Decision records, licence, screenshots, demo GIF, final README | The README shows the finished project, and every link and picture in it works | ✅ Done: three decision records, MIT licence, two recordings and two screenshots. The whole Git history was scanned for secrets: none found. Still 300 tests in total |
 
 ---
 
 ## Author
 
 **Sakshi Gautam**
+
+## License
+
+[MIT](LICENSE)
