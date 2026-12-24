@@ -88,7 +88,7 @@ class OutboxPublisherIT {
 
         assertThat(publishAll(publisher)).isEqualTo(2);
 
-        List<ConsumerRecord<String, String>> received = received(KafkaEventSender.TOPIC, Set.of(from.toString()));
+        List<ConsumerRecord<String, String>> received = received(EventTopics.EVENTS, Set.of(from.toString()));
         assertThat(received).extracting(event -> JsonPath.<String>read(event.value(), "$.type"))
                 .containsExactly("DepositPosted", "TransferPosted");
         Map<String, Object> event = JsonPath.read(received.getLast().value(), "$");
@@ -135,7 +135,7 @@ class OutboxPublisherIT {
         }
         publishAll(publisher);
 
-        Map<String, List<Long>> received = received(KafkaEventSender.TOPIC,
+        Map<String, List<Long>> received = received(EventTopics.EVENTS,
                 keys.stream().map(UUID::toString).collect(Collectors.toSet())).stream()
                 .collect(Collectors.groupingBy(ConsumerRecord::key, Collectors.mapping(
                         OutboxPublisherIT::eventId, Collectors.toList())));
@@ -187,7 +187,7 @@ class OutboxPublisherIT {
 
         assertThat(state(broken)).isEqualTo("dead letter, attempts 10");
         assertThat(sender.sent).containsExactly(next);
-        List<ConsumerRecord<String, String>> letters = received(KafkaEventSender.DEAD_LETTER_TOPIC, Set.of(key.toString()));
+        List<ConsumerRecord<String, String>> letters = received(EventTopics.DEAD_LETTERS, Set.of(key.toString()));
         assertThat(letters).extracting(OutboxPublisherIT::eventId).containsExactly(broken);
         assertThat(new String(letters.getFirst().headers().lastHeader(KafkaEventSender.REASON_HEADER).value(),
                 StandardCharsets.UTF_8)).contains("can't send this");

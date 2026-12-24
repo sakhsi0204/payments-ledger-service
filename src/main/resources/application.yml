@@ -39,6 +39,13 @@ spring:
         request.timeout.ms: 3000
         delivery.timeout.ms: 8000
         reconnect.backoff.max.ms: 10000
+    consumer:
+      auto-offset-reset: earliest       # a new consumer starts with the oldest event
+      properties:
+        allow.auto.create.topics: false # the outbox creates them, with the right number of partitions
+        metadata.max.age.ms: 10000      # notice new topics within 10 s instead of 5 minutes
+        session.timeout.ms: 10000       # after a crash, another app takes over within 10 s
+        reconnect.backoff.max.ms: 10000
   mvc:
     formcontent:
       filter:
@@ -62,6 +69,7 @@ ledger:
   max-transfer-paise: ${LEDGER_MAX_TRANSFER_PAISE:100000000}   # ₹10,00,000
   hold-expiry-days: ${LEDGER_HOLD_EXPIRY_DAYS:7}
   locking-strategy: ${LEDGER_LOCKING_STRATEGY:row}   # row or optimistic
+  rate-limit-per-minute: ${LEDGER_RATE_LIMIT_PER_MINUTE:100}   # for each API key
   event-publisher: ${LEDGER_EVENT_PUBLISHER:kafka}   # kafka or in-process
   outbox-poll: 200ms
 

@@ -1,5 +1,6 @@
 package com.sakshigautam.ledger.security;
 
+import com.sakshigautam.ledger.common.LedgerProperties;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -18,30 +19,37 @@ public class ApiKeys {
 
     static final int MIN_LENGTH = 32;
 
-    private final JdbcClient jdbc;
-
-    ApiKeys(JdbcClient jdbc) {
-        this.jdbc = jdbc;
+    /** Who a key belongs to, and how many requests they may make. */
+    record KeyOwner(CurrentClient client, int requestsPerMinute) {
     }
 
-    public Optional<CurrentClient> findClient(String key) {
-        return jdbc.sql("select id, role from api_clients where key_hash = ?").param(hash(key))
-                .query((row, number) -> new CurrentClient(row.getObject("id", UUID.class),
-                        ClientRole.valueOf(row.getString("role"))))
+    private final JdbcClient jdbc;
+    private final LedgerProperties settings;
+
+    ApiKeys(JdbcClient jdbc, LedgerProperties settings) {
+        this.jdbc = jdbc;
+        this.settings = settings;
+    }
+
+    Optional<KeyOwner> findOwner(String key) {
+        return jdbc.sql("select id, role, rate_limit from api_clients where key_hash = ?").param(hash(key))
+                .query((row, number) -> new KeyOwner(new CurrentClient(row.getObject("id", UUID.class),
+                        ClientRole.valueOf(row.getString("role"))), row.getInt("rate_limit")))
                 .optional();
     }
 
-    /** Creates the client, or replaces its key; the old key stops working at once. */
+    /** Creates the client, or replaces its key and limit; the old key stops working at once. */
     public void save(CurrentClient client, String name, String key) {
         if (key.length() < MIN_LENGTH) {
             throw new IllegalArgumentException("The API key for \"" + name + "\" must have at least " + MIN_LENGTH
                     + " characters. Create one with: openssl rand -hex 32");
         }
         jdbc.sql("""
-                insert into api_clients (id, name, key_hash, role) values (?, ?, ?, ?)
+                insert into api_clients (id, name, key_hash, role, rate_limit) values (?, ?, ?, ?, ?)
                 on conflict (id) do update
-                set name = excluded.name, key_hash = excluded.key_hash, role = excluded.role""")
-                .params(client.id(), name, hash(key), client.role().name())
+                set name = excluded.name, key_hash = excluded.key_hash, role = excluded.role,
+                    rate_limit = excluded.rate_limit""")
+                .params(client.id(), name, hash(key), client.role().name(), settings.rateLimitPerMinute())
                 .update();
     }
 

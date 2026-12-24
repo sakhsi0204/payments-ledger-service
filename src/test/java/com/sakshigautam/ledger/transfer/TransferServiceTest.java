@@ -38,7 +38,7 @@ class TransferServiceTest {
     private final AccountLocks locks = mock();
     private final PostingService posting = mock();
     private final TransferService service = new TransferService(locks, mock(AccountService.class), posting,
-            new LedgerProperties(MAX, 7, LockingStrategy.ROW));
+            new LedgerProperties(MAX, 7, LockingStrategy.ROW, 1));
 
     @ParameterizedTest
     @ValueSource(longs = {0, -1, Long.MIN_VALUE})

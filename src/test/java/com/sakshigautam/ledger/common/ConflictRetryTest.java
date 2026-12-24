@@ -55,7 +55,7 @@ class ConflictRetryTest {
     }
 
     private String runFailing(LockingStrategy strategy, int failures, RuntimeException failure) {
-        return new ConflictRetry(new LedgerProperties(1, 1, strategy)).run(() -> {
+        return new ConflictRetry(new LedgerProperties(1, 1, strategy, 1)).run(() -> {
             if (attempts.incrementAndGet() <= failures) {
                 throw failure;
             }

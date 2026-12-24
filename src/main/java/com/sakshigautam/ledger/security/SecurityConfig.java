@@ -27,7 +27,7 @@ public class SecurityConfig {
     private static final String ADMIN = ClientRole.ADMIN.name();
 
     @Bean
-    SecurityFilterChain apiSecurity(HttpSecurity http, ApiKeys keys,
+    SecurityFilterChain apiSecurity(HttpSecurity http, ApiKeys keys, RateLimiter limiter,
             @Qualifier("handlerExceptionResolver") HandlerExceptionResolver errors) throws Exception {
         return http
                 .authorizeHttpRequests(requests -> requests
@@ -40,7 +40,7 @@ public class SecurityConfig {
                                 "/api/v1/transfers/*/reverse").hasRole(ADMIN)
                         .requestMatchers("/api/v1/admin/**", "/actuator/**").hasRole(ADMIN)
                         .anyRequest().authenticated())
-                .addFilterBefore(new ApiKeyFilter(keys), AnonymousAuthenticationFilter.class)
+                .addFilterBefore(new ApiKeyFilter(keys, limiter, errors), AnonymousAuthenticationFilter.class)
                 // No cookies or sessions: each request must prove who it is, so CSRF doesn't apply.
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .csrf(AbstractHttpConfigurer::disable)

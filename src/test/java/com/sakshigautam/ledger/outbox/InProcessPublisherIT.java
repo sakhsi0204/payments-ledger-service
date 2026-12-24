@@ -15,6 +15,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.TestComponent;
 import org.springframework.context.annotation.Import;
 import org.springframework.context.event.EventListener;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.TestPropertySource;
 
@@ -49,6 +50,9 @@ class InProcessPublisherIT {
     @Autowired
     EventSender sender;
 
+    @Autowired
+    JdbcTemplate jdbc;
+
     @Test
     void theJobDeliversEventsAndTriesAgainAfterAFailure() {
         assertThat(sender).isInstanceOf(InProcessEventSender.class);
@@ -60,5 +64,9 @@ class InProcessPublisherIT {
             assertThat(event.key()).isEqualTo(account.toString());
             assertThat(JsonPath.<Integer>read(event.json(), "$.amountPaise")).isEqualTo(500);
         });
+        // The notifications listener works without Kafka too, and the second delivery adds nothing.
+        await().atMost(Duration.ofSeconds(5)).untilAsserted(() -> assertThat(jdbc.queryForList(
+                "select message from notifications where account_id = ?", String.class, account))
+                .containsExactly("₹5.00 was added to your account"));
     }
 }

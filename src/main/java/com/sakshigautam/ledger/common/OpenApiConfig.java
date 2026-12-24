@@ -17,6 +17,7 @@ import java.util.Arrays;
 import java.util.Map;
 import java.util.TreeMap;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 import org.springdoc.core.customizers.OpenApiCustomizer;
 import org.springdoc.core.customizers.OperationCustomizer;
 import org.springframework.context.annotation.Bean;
@@ -57,13 +58,14 @@ class OpenApiConfig {
         return api -> api.getComponents().addSchemas(PROBLEM, problem);
     }
 
-    /** Adds each endpoint's {@link FailsWith} codes, grouped by HTTP status. */
+    /** Adds each endpoint's {@link FailsWith} codes, grouped by HTTP status, and the rate limit they all share. */
     @Bean
     OperationCustomizer documentRefusals() {
         return (operation, method) -> {
             FailsWith failsWith = method.getMethodAnnotation(FailsWith.class);
             if (failsWith != null) {
-                Map<Integer, String> byStatus = Arrays.stream(failsWith.value()).collect(Collectors.groupingBy(
+                Map<Integer, String> byStatus = Stream.concat(
+                        Arrays.stream(failsWith.value()), Stream.of(ErrorCode.RATE_LIMITED)).collect(Collectors.groupingBy(
                         code -> code.status().value(), TreeMap::new,
                         Collectors.mapping(Enum::name, Collectors.joining(", "))));
                 byStatus.forEach((status, codes) -> operation.getResponses().addApiResponse(status.toString(),

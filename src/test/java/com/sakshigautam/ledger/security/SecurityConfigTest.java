@@ -22,7 +22,7 @@ import org.springframework.test.web.servlet.assertj.MvcTestResult;
 /** The security rules alone: no database, no Docker. */
 @WebMvcTest(SecurityConfigTest.NoController.class)
 @ActiveProfiles("test")
-@Import(SecurityConfig.class)
+@Import({SecurityConfig.class, RateLimiter.class})
 class SecurityConfigTest {
 
     /** Keeps the real controllers, and the services they need, out of this test. */
@@ -72,7 +72,8 @@ class SecurityConfigTest {
     }
 
     private MvcTestResult as(ClientRole role, String method, String path) {
-        when(keys.findClient("key")).thenReturn(Optional.of(new CurrentClient(UUID.randomUUID(), role)));
+        when(keys.findOwner("key")).thenReturn(
+                Optional.of(new ApiKeys.KeyOwner(new CurrentClient(UUID.randomUUID(), role), 100)));
         return mvc.method(HttpMethod.valueOf(method)).uri(path).header("X-API-Key", "key").exchange();
     }
 

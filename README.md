@@ -6,7 +6,7 @@ It is one Java / Spring Boot application with a PostgreSQL database. Every money
 
 Correctness is **tested, not assumed**: the project includes a 1,000,000-transfer stress test, a crash-recovery test, a reconciliation job that checks the books, and a benchmark of two locking strategies.
 
-> **Status: in progress.** Accounts, deposits, transfers, holds, reversals and statements work, with a choice of row or optimistic locking, and every movement is announced in Kafka through an outbox. Everything can be tried in Swagger UI. Every request needs an API key, and clients can use only their own accounts. Repeating a request with the same key is safe. This README describes the finished project and doubles as the guide for building it. Progress is tracked in the [Build log](#build-log); results tables stay empty until they are measured.
+> **Status: in progress.** Accounts, deposits, transfers, holds, reversals and statements work, with a choice of row or optimistic locking, and every movement is announced in Kafka through an outbox and turned into one notification. The books are checked every night. Everything can be tried in Swagger UI. Every request needs an API key, and clients can use only their own accounts. Repeating a request with the same key is safe. Each key can make a limited number of requests per minute. This README describes the finished project and doubles as the guide for building it. Progress is tracked in the [Build log](#build-log); results tables stay empty until they are measured.
 
 ---
 
@@ -210,6 +210,8 @@ Each one needs an automated test that proves it.
 - **Ordering:** each event is keyed by the account the money leaves (for a deposit, the account that receives it). A worker takes a key only by locking its oldest unsent event, then sends that key's events one at a time, so they arrive in order. Different keys are sent at the same time. A transfer has one event, so order is not promised for the receiving account.
 - **Failures:** a failed event is tried again after 1, 2, 4… seconds, up to a minute apart. Meanwhile later events with the same key wait, and other keys go on. After 10 failed attempts, about 4 minutes, it goes to the dead-letter topic with the reason in a header, an alert metric rises, and the key's next events follow. While Kafka is down the dead-letter topic can't be reached either, so no event is given up on: all of them are sent once Kafka is back.
 - **Delivery is at least once:** an event is marked as sent only after Kafka confirms it. If the app dies in between, the event is sent again with the same `eventId`, and consumers skip it.
+- **Notifications:** the consumer marks an event as handled in `processed_events` and saves its notification in one transaction, so an event that arrives twice still gives one notification. Money that moved is announced to the account that received it; a hold, to the account it is on.
+- **Consumer problems:** an event that can never be handled, such as unreadable JSON or an unknown account, goes to the dead-letter topic at once. Anything else, such as a database that is down, is tried again until it works, at most 30 s apart.
 - **Without Kafka:** `LEDGER_EVENT_PUBLISHER=in-process` hands the same events to listeners inside the app. A dead letter is then only marked in the outbox and logged.
 
 ### Reconciliation checks
@@ -221,12 +223,16 @@ Each one needs an automated test that proves it.
 5. No customer account has a negative available balance.
 6. Every transaction has an outbox event.
 
+- **When:** every night at 02:00 Indian time, and whenever an admin asks. The app asks every minute, and as soon as it starts, whether there has been a run since the last 02:00, so a missed or failed run is made up for.
+- **While money moves:** all checks read one database snapshot (`REPEATABLE READ`), so transfers in progress are neither blocked nor mistaken for mismatches.
+- **Report:** the number of mismatches, and for each check up to 100 examples with the ID and what is wrong. A mismatch is also logged as an error. Balances are never changed.
+
 ### Security
 
 - API keys are stored only as SHA-256 hashes. The admin and demo client keys come from `ADMIN_API_KEY` and `DEMO_API_KEY` at startup; changing one and restarting replaces that key.
 - Clients see and use only their own accounts. Both sides of a transfer can view it.
 - Admins can view every customer account and transfer, but can't send money from an account they don't own.
-- The default limit is 100 requests per minute per key; over it, the API returns 429 with `Retry-After`.
+- Each key can make 100 requests per minute by default. It can use them all at once, and then gets a new one every 0.6 s. Over the limit, the API returns 429 with `Retry-After` before doing any work, so the same `Idempotency-Key` can be used again.
 - Every request body is validated and can have at most 64 KB. Unknown fields are rejected, and so are numbers sent as text.
 - Secrets come only from environment variables. `.env` is never committed, and the admin key is never published.
 
@@ -363,8 +369,7 @@ LEDGER_LOCKING_STRATEGY=row
 LEDGER_EVENT_PUBLISHER=kafka
 # Optional: Kafka's address
 KAFKA_BOOTSTRAP_SERVERS=localhost:9092
-
-# Planned; added to .env.example in the step that needs it
+# Optional: requests per minute for each API key
 LEDGER_RATE_LIMIT_PER_MINUTE=100
 ```
 
@@ -408,7 +413,11 @@ docker compose exec kafka /opt/kafka/bin/kafka-console-consumer.sh \
   --bootstrap-server localhost:9092 --topic ledger.events --from-beginning
 ```
 
-Each transfer, deposit, hold and reversal appears as one line of JSON. Ctrl+C stops it.
+Each transfer, deposit, hold and reversal appears as one line of JSON. Ctrl+C stops it. The notifications they led to are in the database:
+
+```bash
+docker compose exec postgres psql -U ledger -d ledger -c "select * from notifications order by id desc limit 10"
+```
 
 ### Live demo
 
@@ -449,7 +458,7 @@ Unit test classes end in `Test`, integration tests in `IT`. The integration test
 | Random sequences | JUnit with logged seeds | Random sequences of requests, some sent twice, always match a simple in-memory model of the business rules, and never break an invariant. Each run tries 500 new sequences of 20 steps per locking strategy |
 | Concurrency stress | JUnit, 64 threads | Zero drift and no deadlocks with both locking strategies |
 | Idempotency | Parallel duplicate requests | One movement, identical responses, 409 for a changed body |
-| Crash recovery | Fault injected between commit and publish | The event is delivered after restart, with no duplicate notification |
+| Crash recovery | A separate copy of the app, killed while it publishes 1,500 events and then restarted | The event is delivered after restart, with no duplicate notification |
 | Load | k6 | The throughput and latency numbers below |
 
 The coverage target is at least 80% on the ledger logic. The long stress and load tests are separate and started by hand.
@@ -469,7 +478,7 @@ A dash means not measured yet. Fill in the real numbers, whatever they are, alon
 | Stress, row locking | 1,000,000 random transfers, 1,000 accounts, 64 threads | Zero drift, 0 mismatches | ✅ Zero drift, 0 mismatches, no deadlocks; 269,373 other attempts refused for lack of money |
 | Stress, optimistic locking | Same | Zero drift, 0 mismatches | ✅ Zero drift, 0 mismatches, no deadlocks; 273,538 other attempts refused for lack of money, 1,560 requests sent again after `CONCURRENT_UPDATE` |
 | Duplicate requests | Each request sent 10 times with the same key | Money moves exactly once | — |
-| Crash recovery | App killed between commit and publish | Event published after restart, handled once | — |
+| Crash recovery | App killed between commit and publish | Event published after restart, handled once | ✅ Killed with 1,500 events committed but not marked as sent, 101 of them already handled: after the restart, exactly 1,500 notifications |
 
 The stress runs used an Apple M1 laptop with 8 GB of memory, and PostgreSQL in a Docker VM with 4 CPUs and 4 GB. They took 682 s with row locking (1,465 transfers per second) and 834 s with optimistic locking (1,199 per second). These speeds are not a benchmark: the test calls the service directly, without HTTP, and its database doesn't wait for the disk.
 
@@ -511,6 +520,7 @@ These apply to the finished design.
 - The live demo uses the in-process publisher, so it doesn't show Kafka.
 - Idempotency keys expire after 24 hours; a retry after that counts as a new request.
 - Reconciliation reports problems but doesn't fix them.
+- Rate limits are counted in memory, so they start afresh after a restart, and several servers would each count on their own. Requests without a valid key are refused, but not limited.
 
 ---
 
@@ -535,10 +545,10 @@ Work from top to bottom. A step is done when its "Done when" check passes. Every
 | 10 | Optimistic locking and the strategy setting | The same test suite passes with both strategies | ✅ Done: 209 tests in total (62 unit, 147 integration); the integration tests run once with each strategy |
 | 11 | Random-sequence tests and the 1,000,000-transfer stress test | Zero drift with both strategies | ✅ Done: 210 tests in total (62 unit, 148 integration), plus the stress test. Both new tests were checked by adding bugs on purpose: they found every one |
 | 12 | Outbox publisher: Kafka and in-process, retries, dead-letter topic | Events reach Kafka; with several workers, events with the same key stay in order and none is sent twice in normal operation | ✅ Done: 219 tests in total (63 unit, 156 integration). Also tried by hand with Kafka stopped and with the app killed: every event arrived. Added `next_attempt_at` and `dead_lettered_at` to `outbox_events` |
-| 13 | Notifications consumer and table, crash-recovery test | An event survives a crash and produces one notification | ⬜ To do |
+| 13 | Notifications consumer and table, crash-recovery test | An event survives a crash and produces one notification | ✅ Done: 245 tests in total (83 unit, 162 integration). The crash test kills a real process; it fails if events are marked as sent before they are sent |
 | | **Week 4: checks and monitoring** | | |
-| 14 | Reconciliation: nightly, on demand, at startup if a run was missed; stored reports | A deliberately corrupted balance is reported and left unchanged; a missed run happens at startup | ⬜ To do |
-| 15 | Rate limiting | Going over the limit returns 429 with `Retry-After` | ⬜ To do |
+| 14 | Reconciliation: nightly, on demand, at startup if a run was missed; stored reports | A deliberately corrupted balance is reported and left unchanged; a missed run happens at startup | ✅ Done: 261 tests in total (87 unit, 174 integration). A run over 500,000 transfers took about 3 s |
+| 15 | Rate limiting | Going over the limit returns 429 with `Retry-After` | ✅ Done: 270 tests in total (91 unit, 179 integration). Also tried by hand: of 131 quick requests, exactly 100 got through |
 | 16 | Metrics, JSON logs with request IDs, Grafana dashboard | The dashboard loads by itself and shows every ledger metric | ⬜ To do |
 | | **Week 5: measure and publish** | | |
 | 17 | k6 load tests for both strategies | The results tables hold real numbers and the hardware used | ⬜ To do |
@@ -550,9 +560,9 @@ Work from top to bottom. A step is done when its "Done when" check passes. Every
 - [ ] Every endpoint in the API table works and appears in Swagger UI
 - [ ] All seven invariants have passing tests
 - [x] The 1,000,000-transfer stress test passes with zero drift for both locking strategies
-- [ ] Duplicate-request and crash-recovery tests pass
-- [ ] Reconciliation runs nightly and on demand, and stores its report
-- [ ] Events reach Kafka locally, and the consumer skips duplicates
+- [x] Duplicate-request and crash-recovery tests pass
+- [x] Reconciliation runs nightly and on demand, and stores its report
+- [x] Events reach Kafka locally, and the consumer skips duplicates
 - [ ] All tests pass, with coverage reported
 - [ ] The live demo works on Render + Neon with a public demo key
 - [ ] The Grafana dashboard shows all ledger metrics during a load test

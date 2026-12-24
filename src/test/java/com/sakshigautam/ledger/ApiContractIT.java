@@ -186,7 +186,8 @@ class ApiContractIT {
                 "post /api/v1/accounts", "get /api/v1/accounts/{id}", "get /api/v1/accounts/{id}/statement", "post /api/v1/accounts/{id}/freeze",
                 "post /api/v1/accounts/{id}/unfreeze", "post /api/v1/accounts/{id}/close",
                 "post /api/v1/holds", "post /api/v1/holds/{id}/capture", "post /api/v1/holds/{id}/release",
-                "post /api/v1/transfers/{id}/reverse", "post /api/v1/deposits", "post /api/v1/transfers", "get /api/v1/transfers/{id}");
+                "post /api/v1/transfers/{id}/reverse", "post /api/v1/deposits", "post /api/v1/transfers", "get /api/v1/transfers/{id}",
+                "post /api/v1/admin/reconciliation", "get /api/v1/admin/reconciliation/latest");
     }
 
     @Test
@@ -194,7 +195,9 @@ class ApiContractIT {
         operations().forEach((name, operation) -> {
             assertThat(operation).as(name).containsKey("summary");
             Map<String, Object> responses = map(operation.get("responses"));
-            assertThat(responses).as(name).containsKeys("400", "401");
+            assertThat(responses).as(name).containsKeys("401", "429");
+            // Reconciliation takes no input, so there is nothing to be invalid.
+            assertThat(name.contains("/admin/reconciliation") || responses.containsKey("400")).as(name).isTrue();
             assertThat(name.equals("post /api/v1/accounts") || responses.containsKey("403")).as(name).isTrue();
             assertThat(map(responses.get("401"))).as(name).containsEntry("description", "UNAUTHENTICATED");
             if (operation.get("parameters") instanceof List<?> parameters) {

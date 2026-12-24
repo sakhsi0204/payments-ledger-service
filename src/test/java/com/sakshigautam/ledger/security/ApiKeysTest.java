@@ -7,6 +7,8 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.verifyNoMoreInteractions;
 
+import com.sakshigautam.ledger.common.LedgerProperties;
+import com.sakshigautam.ledger.common.LockingStrategy;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.simple.JdbcClient;
 
@@ -27,7 +29,7 @@ class ApiKeysTest {
     @Test
     void refusesAShortKeyWithoutRepeatingIt() {
         JdbcClient jdbc = mock();
-        assertThatThrownBy(() -> new ApiKeys(jdbc).save(StartupKeys.ADMIN, "Admin", "change-me"))
+        assertThatThrownBy(() -> new ApiKeys(jdbc, new LedgerProperties(1, 1, LockingStrategy.ROW, 1)).save(StartupKeys.ADMIN, "Admin", "change-me"))
                 .hasMessageContaining("at least 32").hasMessageContaining("openssl")
                 .message().doesNotContain("change-me");
         verifyNoInteractions(jdbc);

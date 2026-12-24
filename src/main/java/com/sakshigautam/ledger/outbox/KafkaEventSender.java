@@ -13,8 +13,6 @@ import org.springframework.kafka.core.KafkaTemplate;
 /** Sends events to Kafka. Events with the same key go to the same partition, which keeps their order. */
 class KafkaEventSender implements EventSender {
 
-    static final String TOPIC = "ledger.events";
-    static final String DEAD_LETTER_TOPIC = "ledger.events.dlt";
     static final String REASON_HEADER = "reason";
     private static final int PARTITIONS = 6;
 
@@ -35,8 +33,8 @@ class KafkaEventSender implements EventSender {
         if (!topicsExist) {
             try {
                 admin.createOrModifyTopics(
-                        TopicBuilder.name(TOPIC).partitions(PARTITIONS).replicas(1).build(),
-                        TopicBuilder.name(DEAD_LETTER_TOPIC).partitions(1).replicas(1).build());
+                        TopicBuilder.name(EventTopics.EVENTS).partitions(PARTITIONS).replicas(1).build(),
+                        TopicBuilder.name(EventTopics.DEAD_LETTERS).partitions(1).replicas(1).build());
                 topicsExist = true;
             } catch (KafkaException exception) {
                 log.warn("Kafka can't be reached, so events wait in the outbox: {}", exception.getMessage());
@@ -47,12 +45,12 @@ class KafkaEventSender implements EventSender {
 
     @Override
     public void send(EventMessage event) throws Exception {
-        deliver(new ProducerRecord<>(TOPIC, event.key(), event.json()));
+        deliver(new ProducerRecord<>(EventTopics.EVENTS, event.key(), event.json()));
     }
 
     @Override
     public void sendToDeadLetters(EventMessage event, Exception reason) throws Exception {
-        ProducerRecord<String, String> message = new ProducerRecord<>(DEAD_LETTER_TOPIC, event.key(), event.json());
+        ProducerRecord<String, String> message = new ProducerRecord<>(EventTopics.DEAD_LETTERS, event.key(), event.json());
         message.headers().add(REASON_HEADER, String.valueOf(reason).getBytes(StandardCharsets.UTF_8));
         deliver(message);
     }
