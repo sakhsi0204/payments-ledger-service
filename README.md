@@ -6,7 +6,7 @@ It is one Java / Spring Boot application with a PostgreSQL database. Every money
 
 Correctness is **tested, not assumed**: the project includes a 1,000,000-transfer stress test, a crash-recovery test, a reconciliation job that checks the books, and a benchmark of two locking strategies.
 
-> **Status: in progress.** Accounts, deposits, transfers, holds, reversals and statements work, with a choice of row or optimistic locking, and every movement is announced in Kafka through an outbox and turned into one notification. The books are checked every night. Everything can be tried in Swagger UI. Every request needs an API key, and clients can use only their own accounts. Repeating a request with the same key is safe. Each key can make a limited number of requests per minute. A Grafana dashboard shows how the ledger is doing. This README describes the finished project and doubles as the guide for building it. Progress is tracked in the [Build log](#build-log); results tables stay empty until they are measured.
+> **Status: in progress.** Accounts, deposits, transfers, holds, reversals and statements work, with a choice of row or optimistic locking, and every movement is announced in Kafka through an outbox and turned into one notification. The books are checked every night. Everything can be tried in Swagger UI. Every request needs an API key, and clients can use only their own accounts. Repeating a request with the same key is safe. Each key can make a limited number of requests per minute. A Grafana dashboard shows how the ledger is doing. This README describes the finished project and doubles as the guide for building it. Progress is tracked in the [Build log](#build-log); the results tables hold measured numbers.
 
 ---
 
@@ -474,7 +474,7 @@ A failed random sequence prints its steps and its seed. To repeat it, run `./mvn
 
 ## Results
 
-A dash means not measured yet. Fill in the real numbers, whatever they are, along with the hardware used. Measure on a laptop with Docker; the live server is for trying the API, not for benchmarks.
+Real numbers, including the targets that were missed. They were measured on a laptop with Docker; the live server is for trying the API, not for benchmarks.
 
 ### Correctness
 
@@ -482,21 +482,32 @@ A dash means not measured yet. Fill in the real numbers, whatever they are, alon
 |---|---|---|---|
 | Stress, row locking | 1,000,000 random transfers, 1,000 accounts, 64 threads | Zero drift, 0 mismatches | ✅ Zero drift, 0 mismatches, no deadlocks; 269,373 other attempts refused for lack of money |
 | Stress, optimistic locking | Same | Zero drift, 0 mismatches | ✅ Zero drift, 0 mismatches, no deadlocks; 273,538 other attempts refused for lack of money, 1,560 requests sent again after `CONCURRENT_UPDATE` |
-| Duplicate requests | Each request sent 10 times with the same key | Money moves exactly once | — |
+| Duplicate requests | 1,000 transfers over HTTP, each sent 10 times at once with the same key; with both locking strategies | Money moves exactly once | ✅ Exactly 1,000 transfers with each strategy; all copies got the same answer |
 | Crash recovery | App killed between commit and publish | Event published after restart, handled once | ✅ Killed with 1,500 events committed but not marked as sent, 101 of them already handled: after the restart, exactly 1,500 notifications |
 
 The stress runs used an Apple M1 laptop with 8 GB of memory, and PostgreSQL in a Docker VM with 4 CPUs and 4 GB. They took 682 s with row locking (1,465 transfers per second) and 834 s with optimistic locking (1,199 per second). These speeds are not a benchmark: the test calls the service directly, without HTTP, and its database doesn't wait for the disk.
 
 ### Performance
 
-k6, 100 virtual users, 5 minutes. **Targets:** at least 500 transfers/sec, p95 under 50 ms, and outbox lag p95 under 2 s from commit to Kafka. The targets apply to the spread-out load; the hot-account runs are for comparison.
+k6, 5 minutes per row after a 20-second warm-up, 1,000 accounts, up to 100 transfers at once. Every row starts with an empty database, and reconciliation found 0 mismatches after each one. **Targets for the spread-out loads:** at least 500 transfers/sec, p95 under 50 ms, and outbox lag p95 under 2 s.
 
 | Load | Locking | Transfers/sec | p50 | p95 | p99 | Retries | Errors | Outbox lag p95 |
 |---|---|---|---|---|---|---|---|---|
-| Spread across accounts | Row | — | — | — | — | — | — | — |
-| Spread across accounts | Optimistic | — | — | — | — | — | — | — |
-| 50% on one hot account | Row | — | — | — | — | — | — | — |
-| 50% on one hot account | Optimistic | — | — | — | — | — | — | — |
+| Steady: 500 sent per second | Row | 496 | 11 ms | 114 ms | 260 ms | 0 | 0 | 0.36 s |
+| Steady: 500 sent per second | Optimistic | 476 | 17 ms | 260 ms | 482 ms | 2,577 | 0 | 1.43 s |
+| Full speed, spread across accounts | Row | 652 | 142 ms | 248 ms | 345 ms | 0 | 0 | 2.15 s |
+| Full speed, spread across accounts | Optimistic | 569 | 159 ms | 308 ms | 445 ms | 4,109 | 0 | 2.15 s |
+| Full speed, 50% on one hot account | Row | 404 | 240 ms | 335 ms | 429 ms | 0 | 0 | 8.59 s |
+| Full speed, 50% on one hot account | Optimistic | 242 | 233 ms | 612 ms | 841 ms | 110,815 | 26,687 (27%) | 0.20 s |
+
+- **Throughput: target met.** At full speed the app makes 652 transfers per second with row locking and 569 with optimistic locking.
+- **Response time: target missed.** At 500 per second, half of the transfers take 11 ms or less with row locking, but p95 is 114 ms because of slow moments of 10 to 30 seconds. One checkpoint of the database explains only some of them; the rest are not explained yet. At full speed 100 users always wait in line, so those rows show the limit and not a normal response time.
+- **Outbox lag: met at 500 per second, just missed at full speed** (2.15 s).
+- **Row locking is the default.** It was faster under every load. On a hot account the difference is large: with optimistic locking, 27% of the transfers still conflicted after three retries and got `409 CONCURRENT_UPDATE`. No money moved for those, and the client can send them again.
+
+Everything ran on one Apple M1 laptop with 8 GB of memory: k6, the app, and PostgreSQL and Kafka in a Docker VM with 4 CPUs and 4 GB. They competed for the same processor, and short runs of the same test differed noticeably, so small differences between rows mean little. A pool of 20 or 30 database connections was not clearly better than the default 10.
+
+To repeat it, run `load-tests/run.sh` (about an hour) or `load-tests/run.sh 20` for a quick version with 20 seconds per row. It uses its own containers and ports and doesn't touch your data. The numbers are saved in `target/`.
 
 ---
 
@@ -505,7 +516,7 @@ k6, 100 virtual users, 5 minutes. **Targets:** at least 500 transfers/sec, p95 u
 The first three each get a decision record in `docs/adr/`.
 
 - **Why whole paise?** Floating-point numbers can't represent most decimal amounts exactly, so small errors build up. Integers are exact.
-- **Why two locking strategies?** Row locking makes competing transfers wait; optimistic locking lets them proceed and retries on conflict. Which is better depends on how often transfers hit the same account, so the project measures both. The default will be chosen from the results.
+- **Why two locking strategies?** Row locking makes competing transfers wait; optimistic locking lets them proceed and retries on conflict. Which is better depends on how often transfers hit the same account, so the project measures both. Row locking won under every load, so it is the default.
 - **Why an outbox?** The database and Kafka can't commit together. Publishing directly could lose an event after a crash, or announce a transfer that was rolled back. Saving the event with the entries avoids both. An event may be sent twice, so consumers skip duplicates.
 - **Why double-entry bookkeeping?** Every movement has two sides that sum to zero, so missing or invented money shows up as a non-zero total.
 - **Why cache the balance?** Summing every entry on each request gets slower as history grows. The cached balance is fast, and reconciliation checks it against the entries.
@@ -551,7 +562,7 @@ Work from top to bottom. A step is done when its "Done when" check passes. Every
 | 14 | Reconciliation: nightly, on demand, at startup if a run was missed; stored reports | A deliberately corrupted balance is reported and left unchanged; a missed run happens at startup | ✅ Done: 261 tests in total (87 unit, 174 integration). A run over 500,000 transfers took about 3 s |
 | 15 | Rate limiting | Going over the limit returns 429 with `Retry-After` | ✅ Done: 270 tests in total (91 unit, 179 integration). Also tried by hand: of 131 quick requests, exactly 100 got through |
 | 16 | Metrics, JSON logs with request IDs, Grafana dashboard | The dashboard loads by itself and shows every ledger metric | ✅ Done: 285 tests in total (101 unit, 184 integration). One test compares the dashboard with the app's metrics, so neither can miss one. Also tried by hand: a corrupted balance turned the dashboard red. Added `ledger_outbox_oldest_unsent_seconds` |
-| 17 | k6 load tests for both strategies | The results tables hold real numbers and the hardware used | ⬜ To do |
+| 17 | k6 load tests for both strategies | The results tables hold real numbers and the hardware used | ✅ Done: over 500 transfers per second, but p95 missed its 50 ms target. Added a steady load, because 100 users at full speed can't show a normal response time. Still 285 tests in total |
 | 18 | Live demo on Render + Neon, with sample data | Anyone can make a transfer in Swagger UI with the demo key | ⬜ To do |
 | 19 | Decision records, licence, screenshots, demo GIF, final README | Everything in the checklist below is ticked | ⬜ To do |
 
@@ -565,7 +576,7 @@ Work from top to bottom. A step is done when its "Done when" check passes. Every
 - [x] Events reach Kafka locally, and the consumer skips duplicates
 - [ ] All tests pass, with coverage reported
 - [ ] The live demo works on Render + Neon with a public demo key
-- [ ] The Grafana dashboard shows all ledger metrics during a load test
+- [x] The Grafana dashboard shows all ledger metrics during a load test
 - [ ] This README has the architecture diagram, real results, a dashboard screenshot and a demo GIF
 - [ ] Three decision records are written
 - [ ] No secret appears anywhere in the Git history
