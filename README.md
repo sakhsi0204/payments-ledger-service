@@ -71,7 +71,7 @@ The free live server has no Kafka, so a setting switches to an in-process publis
 | Testing | JUnit 6, AssertJ, MockMvc, Testcontainers 2, JaCoCo |
 | Load testing | k6 2 |
 | Local environment | Docker Compose, on Colima (macOS) |
-| CI | GitHub Actions, Dependabot, secret scanning |
+| CI | GitHub Actions, secret scanning |
 | Live demo | Render (app) + Neon (PostgreSQL), both on free plans |
 
 **Why these versions:**
@@ -449,7 +449,7 @@ Work from top to bottom. A step is done when its "Done when" check passes **and*
 | # | Component | Done when | Status |
 |---|---|---|---|
 | | **Week 1: ledger core** | | |
-| 1 | Project setup: Spring Boot app class, profiles, Docker Compose with PostgreSQL, `.gitignore`, `.env.example`, CI with secret scanning, Dependabot | The app starts, `/actuator/health` is up, CI is green | 🟡 Built, 11 tests pass; waiting for the first CI run on GitHub |
+| 1 | Project setup: Spring Boot app class, profiles, Docker Compose with PostgreSQL, `.gitignore`, `.env.example`, CI with secret scanning | The app starts, `/actuator/health` is up, CI is green | 🟡 Built, 11 tests pass; waiting for the first CI run on GitHub |
 | 2 | Flyway schema for the core tables, and the External funding account | Migrations run on an empty database in Testcontainers | ⬜ To do |
 | 3 | Accounts, deposits and transfers with row locking; the outbox row is saved in the same transaction | Invariants 1–5 and 7 have passing tests; opposite transfers don't deadlock | ⬜ To do |
 | 4 | Validation, error format and Swagger UI | Contract tests cover every endpoint and error code so far | ⬜ To do |
