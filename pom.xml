@@ -164,7 +164,6 @@
 								<LEDGER_LOCKING_STRATEGY>optimistic</LEDGER_LOCKING_STRATEGY>
 							</environmentVariables>
 							<reportsDirectory>${project.build.directory}/failsafe-reports-optimistic</reportsDirectory>
-							<summaryFile>${project.build.directory}/failsafe-reports-optimistic/failsafe-summary.xml</summaryFile>
 						</configuration>
 					</execution>
 				</executions>

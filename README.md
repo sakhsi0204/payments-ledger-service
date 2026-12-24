@@ -6,7 +6,7 @@ It is one Java / Spring Boot application with a PostgreSQL database. Every money
 
 Correctness is **tested, not assumed**: the project includes a 1,000,000-transfer stress test, a crash-recovery test, a reconciliation job that checks the books, and a benchmark of two locking strategies.
 
-> **Status: in progress.** Accounts, deposits, transfers, holds, reversals and statements work, with a choice of row or optimistic locking and an outbox event for each movement, and can be tried in Swagger UI. Every request needs an API key, and clients can use only their own accounts. Repeating a request with the same key is safe. This README describes the finished project and doubles as the guide for building it. Progress is tracked in the [Build log](#build-log); results tables stay empty until they are measured.
+> **Status: in progress.** Accounts, deposits, transfers, holds, reversals and statements work, with a choice of row or optimistic locking, and every movement is announced in Kafka through an outbox. Everything can be tried in Swagger UI. Every request needs an API key, and clients can use only their own accounts. Repeating a request with the same key is safe. This README describes the finished project and doubles as the guide for building it. Progress is tracked in the [Build log](#build-log); results tables stay empty until they are measured.
 
 ---
 
@@ -136,7 +136,7 @@ All amounts are whole **paise** stored as `bigint` (₹1 = 100 paise). No floati
 | `entries` | id, transaction_id, account_id, amount_paise (negative = debit), balance_after_paise, created_at | The double-entry lines; each transaction's lines sum to zero. `balance_after_paise` is the account's balance right after the entry |
 | `holds` | id, account_id, destination_account_id, amount_paise, captured_paise, status (`ACTIVE`, `CAPTURED`, `RELEASED`, `EXPIRED`), expires_at, created_at | Money reserved but not yet moved, and the account that receives it on capture |
 | `idempotency_keys` | client_id + key (unique), request_hash, response_status, response_body, expires_at | Stored results, so a retry gets the same answer; `response_body` is text, so a repeat is identical byte for byte |
-| `outbox_events` | id, transaction_id (unique), event_type, aggregate_id (the account used as the Kafka key), payload (jsonb), created_at, published_at, attempts | Events saved with the money movement |
+| `outbox_events` | id, transaction_id (unique), event_type, aggregate_id (the account used as the Kafka key), payload (jsonb), created_at, published_at, attempts, next_attempt_at, dead_lettered_at | Events saved with the money movement, and how far sending them has got |
 | `processed_events` | event_id, consumer, processed_at | Lets a consumer skip events it has handled |
 | `notifications` | id, event_id (unique), account_id, message, created_at | One notification per event, written by the consumer |
 | `api_clients` | id, name, key_hash, role (`CLIENT`, `ADMIN`), rate_limit | API keys, stored only as hashes |
@@ -205,9 +205,12 @@ Each one needs an automated test that proves it.
 
 - **Types:** `TransferPosted`, `TransferReversed`, `DepositPosted`, `HoldCreated`, `HoldCaptured`, `HoldReleased`.
 - **Payload:** event ID, type, transaction ID, account IDs, amount in paise, timestamp and schema version, plus the hold ID for holds and the reversed transaction's ID for reversals. The event ID is the outbox row's ID, added when the event is published.
-- **Publishing:** workers claim rows with `FOR UPDATE SKIP LOCKED`, so several can run side by side.
-- **Ordering:** each event is keyed by the account the money leaves (for a deposit, the account that receives it). A worker takes an event only when no earlier unsent event has the same key, so events with the same key are sent in order. A transfer has one event, so order is not promised for the receiving account.
-- **Failures:** retries with exponential backoff. After 10 failed attempts the event goes to a dead-letter topic and an alert metric rises.
+- **Topics:** `ledger.events`, with 6 partitions, and `ledger.events.dlt` for dead letters. The app creates them the first time it reaches Kafka, so it also starts and moves money without Kafka.
+- **Publishing:** each running app has one worker that looks for unsent events every 200 ms. It claims rows with `FOR UPDATE SKIP LOCKED`, so several apps can run side by side.
+- **Ordering:** each event is keyed by the account the money leaves (for a deposit, the account that receives it). A worker takes a key only by locking its oldest unsent event, then sends that key's events one at a time, so they arrive in order. Different keys are sent at the same time. A transfer has one event, so order is not promised for the receiving account.
+- **Failures:** a failed event is tried again after 1, 2, 4… seconds, up to a minute apart. Meanwhile later events with the same key wait, and other keys go on. After 10 failed attempts, about 4 minutes, it goes to the dead-letter topic with the reason in a header, an alert metric rises, and the key's next events follow. While Kafka is down the dead-letter topic can't be reached either, so no event is given up on: all of them are sent once Kafka is back.
+- **Delivery is at least once:** an event is marked as sent only after Kafka confirms it. If the app dies in between, the event is sent again with the same `eventId`, and consumers skip it.
+- **Without Kafka:** `LEDGER_EVENT_PUBLISHER=in-process` hands the same events to listeners inside the app. A dead letter is then only marked in the outbox and logged.
 
 ### Reconciliation checks
 
@@ -325,15 +328,15 @@ cp .env.example .env
 sed -i '' "s/^ADMIN_API_KEY=.*/ADMIN_API_KEY=$(openssl rand -hex 32)/" .env
 sed -i '' "s/^DEMO_API_KEY=.*/DEMO_API_KEY=$(openssl rand -hex 32)/" .env
 
-docker compose up -d --wait     # PostgreSQL
+docker compose up -d --wait     # PostgreSQL and Kafka
 ./mvnw spring-boot:run          # the app, on http://localhost:8080 (Ctrl+C to stop)
 ```
 
 Check it from another terminal: `curl localhost:8080/actuator/health` should report `"status":"UP"`. Then open Swagger UI at http://localhost:8080/swagger-ui to try the API in the browser: click **Authorize** and paste a key from `.env`.
 
-`docker compose down` stops the database and keeps its data; adding `-v` deletes the data too. PostgreSQL reads the password only when it first creates its data, so after changing `DB_PASSWORD`, run `docker compose down -v`.
+`docker compose down` stops both and keeps their data; adding `-v` deletes the data too. PostgreSQL reads the password only when it first creates its data, so after changing `DB_PASSWORD`, run `docker compose down -v`.
 
-*Planned:* `docker compose up` will also start the app, Kafka, Prometheus and Grafana.
+*Planned:* `docker compose up` will also start the app, Prometheus and Grafana.
 
 ### Configuration (`.env`)
 
@@ -356,11 +359,12 @@ LEDGER_MAX_TRANSFER_PAISE=100000000
 LEDGER_HOLD_EXPIRY_DAYS=7
 # Optional: how transfers on the same account are kept apart, row or optimistic
 LEDGER_LOCKING_STRATEGY=row
-
-# Planned; each is added to .env.example in the step that needs it
-# kafka, or in-process for the live demo
+# Optional: where events go, kafka or in-process (no Kafka needed; for the live demo)
 LEDGER_EVENT_PUBLISHER=kafka
+# Optional: Kafka's address
 KAFKA_BOOTSTRAP_SERVERS=localhost:9092
+
+# Planned; added to .env.example in the step that needs it
 LEDGER_RATE_LIMIT_PER_MINUTE=100
 ```
 
@@ -396,6 +400,15 @@ Expected response (`201 Created`, IDs shortened):
 ```
 
 Sending the same request again with the same key returns this same response and moves no money. For a new transfer, use a new key: `-H "Idempotency-Key: $(uuidgen)"`.
+
+### Watch the events
+
+```bash
+docker compose exec kafka /opt/kafka/bin/kafka-console-consumer.sh \
+  --bootstrap-server localhost:9092 --topic ledger.events --from-beginning
+```
+
+Each transfer, deposit, hold and reversal appears as one line of JSON. Ctrl+C stops it.
 
 ### Live demo
 
@@ -494,6 +507,7 @@ These apply to the finished design.
 - Not for real money: there is no bank, UPI or KYC integration.
 - One currency only (Indian rupees).
 - All writes go through one PostgreSQL database, which limits throughput. Transfers on one hot account can't run in parallel.
+- Events with the same key are sent one at a time to keep their order: about 130 per second for one very busy account in a first check on an M1 laptop. Different accounts don't wait for each other.
 - The live demo uses the in-process publisher, so it doesn't show Kafka.
 - Idempotency keys expire after 24 hours; a retry after that counts as a new request.
 - Reconciliation reports problems but doesn't fix them.
@@ -520,7 +534,7 @@ Work from top to bottom. A step is done when its "Done when" check passes. Every
 | | **Week 3: concurrency and events** | | |
 | 10 | Optimistic locking and the strategy setting | The same test suite passes with both strategies | ✅ Done: 209 tests in total (62 unit, 147 integration); the integration tests run once with each strategy |
 | 11 | Random-sequence tests and the 1,000,000-transfer stress test | Zero drift with both strategies | ✅ Done: 210 tests in total (62 unit, 148 integration), plus the stress test. Both new tests were checked by adding bugs on purpose: they found every one |
-| 12 | Outbox publisher: Kafka and in-process, retries, dead-letter topic | Events reach Kafka; with several workers, events with the same key stay in order and none is sent twice in normal operation | ⬜ To do |
+| 12 | Outbox publisher: Kafka and in-process, retries, dead-letter topic | Events reach Kafka; with several workers, events with the same key stay in order and none is sent twice in normal operation | ✅ Done: 219 tests in total (63 unit, 156 integration). Also tried by hand with Kafka stopped and with the app killed: every event arrived. Added `next_attempt_at` and `dead_lettered_at` to `outbox_events` |
 | 13 | Notifications consumer and table, crash-recovery test | An event survives a crash and produces one notification | ⬜ To do |
 | | **Week 4: checks and monitoring** | | |
 | 14 | Reconciliation: nightly, on demand, at startup if a run was missed; stored reports | A deliberately corrupted balance is reported and left unchanged; a missed run happens at startup | ⬜ To do |

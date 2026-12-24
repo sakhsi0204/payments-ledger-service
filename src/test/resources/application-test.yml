@@ -3,3 +3,7 @@ logging:
   level:
     root: warn
     com.sakshigautam.ledger: info
+
+# Tests publish events themselves, so the background job doesn't take them first.
+ledger:
+  outbox-poll: 1h

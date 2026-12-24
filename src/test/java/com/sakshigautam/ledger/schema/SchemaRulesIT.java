@@ -128,6 +128,14 @@ class SchemaRulesIT {
     }
 
     @Test
+    void anEventIsEitherSentOrADeadLetter() {
+        insertEvent(insertTransaction("TRANSFER", null));
+        jdbc.update("update outbox_events set published_at = now() where aggregate_id = ?", account);
+        refused("outbox_events_sent_or_dead_lettered", () -> jdbc.update(
+                "update outbox_events set dead_lettered_at = now() where aggregate_id = ?", account));
+    }
+
+    @Test
     void anApiKeyIsStoredOnlyAsAHash() {
         refused("api_clients_key_hash_is_sha256", () -> jdbc.update(
                 "insert into api_clients (id, name, key_hash, role) values (?, 'Test', 'a-plain-key', 'CLIENT')",
