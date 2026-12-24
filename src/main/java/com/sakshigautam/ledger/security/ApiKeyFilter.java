@@ -2,6 +2,7 @@ package com.sakshigautam.ledger.security;
 
 import com.sakshigautam.ledger.common.ErrorCode;
 import com.sakshigautam.ledger.common.LedgerException;
+import com.sakshigautam.ledger.common.RequestLogFilter;
 import com.sakshigautam.ledger.security.ApiKeys.KeyOwner;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
@@ -10,6 +11,7 @@ import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
 import java.time.Duration;
 import java.util.Optional;
+import org.slf4j.MDC;
 import org.springframework.http.HttpHeaders;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.authority.AuthorityUtils;
@@ -44,6 +46,7 @@ class ApiKeyFilter extends OncePerRequestFilter {
         Optional<KeyOwner> owner = key == null || key.isBlank() ? Optional.empty() : keys.findOwner(key);
         if (owner.isPresent()) {
             CurrentClient client = owner.get().client();
+            MDC.put(RequestLogFilter.CLIENT_ID, client.id().toString());
             Duration wait = limiter.tryRequest(client.id(), owner.get().requestsPerMinute());
             if (wait.isPositive()) {
                 refuse(request, response, wait);

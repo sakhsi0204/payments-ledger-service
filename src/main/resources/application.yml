@@ -80,6 +80,9 @@ management:
         include: health, prometheus
 
 logging:
+  structured:
+    format:
+      console: ${LEDGER_LOG_FORMAT:logstash}   # one JSON object per line; empty for plain text
   level:
     # Would log whole events when a send fails; OutboxPublisher logs the event's ID instead.
     org.springframework.kafka.support.LoggingProducerListener: off

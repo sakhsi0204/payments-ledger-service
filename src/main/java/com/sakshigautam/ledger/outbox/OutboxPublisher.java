@@ -1,6 +1,8 @@
 package com.sakshigautam.ledger.outbox;
 
 import java.time.Duration;
+import java.time.Instant;
+import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.LinkedHashMap;
@@ -38,12 +40,13 @@ class OutboxPublisher {
 
     private static final Logger log = LoggerFactory.getLogger(OutboxPublisher.class);
 
-    private record Unsent(long id, UUID key, String payload, int attempts) {
+    private record Unsent(long id, UUID key, String payload, int attempts, Instant createdAt) {
     }
 
     /** What became of some events of one key. Events after a failed one are not in here: they must wait. */
     private static final class Outcome {
         final List<Long> sent = new ArrayList<>();
+        final List<Duration> lags = new ArrayList<>();
         final List<Long> deadLettered = new ArrayList<>();
         Unsent failed;
     }
@@ -52,25 +55,30 @@ class OutboxPublisher {
     private final TransactionTemplate inTransaction;
     private final EventSender sender;
     private final JsonMapper json;
+    private final OutboxMetrics metrics;
 
-    OutboxPublisher(JdbcClient jdbc, TransactionTemplate inTransaction, EventSender sender, JsonMapper json) {
+    OutboxPublisher(JdbcClient jdbc, TransactionTemplate inTransaction, EventSender sender, JsonMapper json,
+            OutboxMetrics metrics) {
         this.jdbc = jdbc;
         this.inTransaction = inTransaction;
         this.sender = sender;
         this.json = json;
+        this.metrics = metrics;
     }
 
     /** Returns how many events are done with; 0 means there is nothing to send right now. */
     int publishBatch() {
-        return inTransaction.execute(status -> {
-            Map<UUID, List<Unsent>> byKey = claim();
-            int done = 0;
-            for (Outcome outcome : sendAll(byKey.values())) {
-                save(outcome);
-                done += outcome.sent.size() + outcome.deadLettered.size();
-            }
-            return done;
+        List<Outcome> outcomes = inTransaction.execute(status -> {
+            List<Outcome> results = sendAll(claim().values());
+            results.forEach(this::save);
+            return results;
         });
+        int done = 0;
+        for (Outcome outcome : outcomes) {
+            metrics.record(outcome.lags, outcome.deadLettered.size());
+            done += outcome.sent.size() + outcome.deadLettered.size();
+        }
+        return done;
     }
 
     private Map<UUID, List<Unsent>> claim() {
@@ -91,7 +99,7 @@ class OutboxPublisher {
             return Map.of();
         }
         return jdbc.sql("""
-                select e.id, e.aggregate_id, e.payload, e.attempts
+                select e.id, e.aggregate_id, e.payload, e.attempts, e.created_at
                 from outbox_events oldest cross join lateral (
                     select * from outbox_events
                     where aggregate_id = oldest.aggregate_id and published_at is null and dead_lettered_at is null
@@ -100,7 +108,8 @@ class OutboxPublisher {
                 order by e.id""")
                 .param("oldest", oldest).param("events", EVENTS_PER_KEY)
                 .query((row, number) -> new Unsent(row.getLong("id"), row.getObject("aggregate_id", UUID.class),
-                        row.getString("payload"), row.getInt("attempts")))
+                        row.getString("payload"), row.getInt("attempts"),
+                        row.getObject("created_at", OffsetDateTime.class).toInstant()))
                 .list().stream().collect(Collectors.groupingBy(Unsent::key, LinkedHashMap::new, Collectors.toList()));
     }
 
@@ -129,6 +138,7 @@ class OutboxPublisher {
             try {
                 sender.send(message);
                 outcome.sent.add(event.id());
+                outcome.lags.add(Duration.between(event.createdAt(), Instant.now()));
             } catch (Exception failure) {
                 if (event.attempts() + 1 < MAX_ATTEMPTS || !deadLetter(message, failure)) {
                     log.warn("Event {} could not be sent, attempt {}: {}", event.id(), event.attempts() + 1,

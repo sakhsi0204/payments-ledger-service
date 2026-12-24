@@ -6,3 +6,11 @@ spring:
 # Reachable from this computer only.
 server:
   address: 127.0.0.1
+
+# Plain text is easier to read on a laptop. The request ID is in brackets.
+logging:
+  structured:
+    format:
+      console: ${LEDGER_LOG_FORMAT:}
+  pattern:
+    correlation: "[%X{requestId:-}] "

@@ -7,6 +7,8 @@ import com.jayway.jsonpath.JsonPath;
 import com.sakshigautam.ledger.IntegrationTest;
 import com.sakshigautam.ledger.LedgerFixture;
 import com.sakshigautam.ledger.transfer.TransferService;
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.Timer;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -70,6 +72,12 @@ class OutboxPublisherIT {
 
     @Autowired
     JsonMapper json;
+
+    @Autowired
+    OutboxMetrics metrics;
+
+    @Autowired
+    MeterRegistry registry;
 
     UUID receiver;
 
@@ -169,6 +177,7 @@ class OutboxPublisherIT {
 
     @Test
     void afterTenFailuresAnEventBecomesADeadLetter() {
+        double deadLetters = registry.get("ledger.outbox.dead.letters").counter().count();
         UUID key = newKey();
         long broken = addEvent(key);
         long next = addEvent(key);
@@ -186,11 +195,31 @@ class OutboxPublisherIT {
         assertThat(publishAll(own)).isEqualTo(2);
 
         assertThat(state(broken)).isEqualTo("dead letter, attempts 10");
+        assertThat(registry.get("ledger.outbox.dead.letters").counter().count()).isEqualTo(deadLetters + 1);
         assertThat(sender.sent).containsExactly(next);
         List<ConsumerRecord<String, String>> letters = received(EventTopics.DEAD_LETTERS, Set.of(key.toString()));
         assertThat(letters).extracting(OutboxPublisherIT::eventId).containsExactly(broken);
         assertThat(new String(letters.getFirst().headers().lastHeader(KafkaEventSender.REASON_HEADER).value(),
                 StandardCharsets.UTF_8)).contains("can't send this");
+    }
+
+    @Test
+    void metricsShowTheLagAndTheOldestUnsentEvent() {
+        metrics.refresh();
+        assertThat(oldestUnsentSeconds()).isZero();
+        long event = addEvent(newKey());
+        jdbc.update("update outbox_events set created_at = now() - interval '1 minute' where id = ?", event);
+        metrics.refresh();
+        assertThat(oldestUnsentSeconds()).isBetween(55.0, 90.0);
+
+        Timer lag = registry.get("ledger.outbox.lag").timer();
+        long sent = lag.count();
+        double seconds = lag.totalTime(TimeUnit.SECONDS);
+        publishAll(publisher);
+        assertThat(lag.count()).isEqualTo(sent + 1);
+        assertThat(lag.totalTime(TimeUnit.SECONDS) - seconds).isBetween(55.0, 90.0);
+        metrics.refresh();
+        assertThat(oldestUnsentSeconds()).isZero();
     }
 
     @Test
@@ -255,7 +284,7 @@ class OutboxPublisherIT {
     }
 
     private OutboxPublisher publisherWith(EventSender sender) {
-        return new OutboxPublisher(jdbcClient, inTransaction, sender, json);
+        return new OutboxPublisher(jdbcClient, inTransaction, sender, json, metrics);
     }
 
     private static int publishAll(OutboxPublisher publisher) {
@@ -263,6 +292,10 @@ class OutboxPublisherIT {
     }
 
     /** An account that can send money. Its events share a key; the one of its first deposit is already sent. */
+    private double oldestUnsentSeconds() {
+        return registry.get("ledger.outbox.oldest.unsent").gauge().value();
+    }
+
     private UUID newKey() {
         UUID account = ledger.accountWith(1_000);
         jdbc.update("update outbox_events set published_at = now() where aggregate_id = ?", account);

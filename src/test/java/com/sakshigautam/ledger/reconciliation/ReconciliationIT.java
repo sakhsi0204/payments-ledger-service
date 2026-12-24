@@ -8,6 +8,7 @@ import com.sakshigautam.ledger.IntegrationTest;
 import com.sakshigautam.ledger.LedgerFixture;
 import com.sakshigautam.ledger.reconciliation.ReconciliationReport.Mismatch;
 import com.sakshigautam.ledger.transfer.TransferService;
+import io.micrometer.core.instrument.MeterRegistry;
 import jakarta.persistence.EntityManager;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
@@ -48,6 +49,12 @@ class ReconciliationIT {
 
     @Autowired
     ReconciliationJob job;
+
+    @Autowired
+    ReconciliationMetrics metrics;
+
+    @Autowired
+    MeterRegistry registry;
 
     @Autowired
     JdbcTemplate jdbc;
@@ -92,10 +99,18 @@ class ReconciliationIT {
                     .isEqualTo("balance is 705 paise, but its entries sum to 700");
             assertThat(body(call(HttpMethod.GET, "/latest", ledger.admin.key()))).isEqualTo(body(result));
             assertThat(ledger.balance(account)).isEqualTo(705);
+            metrics.refresh();
+            assertThat(mismatchesShown()).isEqualTo(1);
         } finally {
             jdbc.update("update accounts set balance_paise = balance_paise - 5 where id = ?", account);
         }
         assertThat(reconciliation.run().mismatches()).isZero();
+        metrics.refresh();
+        assertThat(mismatchesShown()).isZero();
+    }
+
+    private double mismatchesShown() {
+        return registry.get("ledger.reconciliation.mismatches").gauge().value();
     }
 
     // Each of these breaks the books inside a transaction that is rolled back at the end.

@@ -4,6 +4,8 @@ import com.sakshigautam.ledger.common.ConflictRetry;
 import com.sakshigautam.ledger.common.ErrorCode;
 import com.sakshigautam.ledger.common.ErrorHandler;
 import com.sakshigautam.ledger.common.LedgerException;
+import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.MeterRegistry;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -31,12 +33,16 @@ public class Idempotency {
     private final TransactionTemplate inTransaction;
     private final ConflictRetry retry;
     private final JsonMapper json;
+    private final Counter replays;
 
-    Idempotency(IdempotencyKeys keys, TransactionTemplate inTransaction, ConflictRetry retry, JsonMapper json) {
+    Idempotency(IdempotencyKeys keys, TransactionTemplate inTransaction, ConflictRetry retry, JsonMapper json,
+            MeterRegistry metrics) {
         this.keys = keys;
         this.inTransaction = inTransaction;
         this.retry = retry;
         this.json = json;
+        this.replays = Counter.builder("ledger.idempotent.replays")
+                .description("Repeated requests answered from storage").register(metrics);
     }
 
     /**
@@ -76,15 +82,24 @@ public class Idempotency {
 
     private ResponseEntity<String> runOnce(UUID clientId, String key, String requestHash,
             Supplier<StoredResponse> action) {
-        return retry.run(() -> inTransaction.execute(status -> {
+        ResponseEntity<String> response = retry.run(() -> inTransaction.execute(status -> {
             Optional<StoredResponse> stored = keys.claim(clientId, key, requestHash);
             if (stored.isPresent()) {
                 return stored.get().toResponse(true);
             }
-            StoredResponse response = action.get();
-            keys.store(clientId, key, response);
-            return response.toResponse(false);
+            StoredResponse first = action.get();
+            keys.store(clientId, key, first);
+            return first.toResponse(false);
         }));
+        if (isReplay(response)) {
+            replays.increment();
+        }
+        return response;
+    }
+
+    /** Whether this response repeats an earlier one, so that nothing was done this time. */
+    public static boolean isReplay(ResponseEntity<?> response) {
+        return response.getHeaders().containsHeader(StoredResponse.REPLAYED);
     }
 
     String hash(String endpoint, Object request) {

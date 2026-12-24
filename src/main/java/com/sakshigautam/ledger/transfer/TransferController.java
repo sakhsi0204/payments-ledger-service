@@ -82,8 +82,10 @@ class TransferController {
 
     private final TransferService transfers;
     private final Idempotency idempotency;
+    private final TransferMetrics metrics;
 
-    TransferController(TransferService transfers, Idempotency idempotency) {
+    TransferController(TransferService transfers, Idempotency idempotency, TransferMetrics metrics) {
+        this.metrics = metrics;
         this.transfers = transfers;
         this.idempotency = idempotency;
     }
@@ -95,9 +97,9 @@ class TransferController {
     @ApiResponse(responseCode = "201", content = @Content(schema = @Schema(implementation = TransferResponse.class)))
     ResponseEntity<String> transfer(@AuthenticationPrincipal CurrentClient client,
             @RequestHeader(Idempotency.HEADER) String idempotencyKey, @Valid @RequestBody CreateTransfer request) {
-        return idempotency.run(client.id(), idempotencyKey, "POST /transfers", request,
+        return metrics.record(() -> idempotency.run(client.id(), idempotencyKey, "POST /transfers", request,
                 () -> TransferResponse.of(transfers.transfer(client, request.fromAccountId(), request.toAccountId(),
-                        request.amountPaise(), request.reference()), false));
+                        request.amountPaise(), request.reference()), false)));
     }
 
     @Operation(summary = "Get a transfer and its entries")

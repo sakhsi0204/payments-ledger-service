@@ -9,6 +9,7 @@ import com.sakshigautam.ledger.common.ConflictRetry;
 import com.sakshigautam.ledger.common.ErrorCode;
 import com.sakshigautam.ledger.common.LedgerException;
 import java.util.UUID;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
@@ -22,7 +23,7 @@ class IdempotencyHashTest {
 
     private final IdempotencyKeys keys = mock();
     private final Idempotency idempotency =
-            new Idempotency(keys, mock(TransactionTemplate.class), mock(ConflictRetry.class), JsonMapper.builder().build());
+            new Idempotency(keys, mock(TransactionTemplate.class), mock(ConflictRetry.class), JsonMapper.builder().build(), new SimpleMeterRegistry());
 
     @Test
     void theSameRequestHasTheSameHash() {

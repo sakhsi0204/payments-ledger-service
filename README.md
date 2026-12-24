@@ -6,7 +6,7 @@ It is one Java / Spring Boot application with a PostgreSQL database. Every money
 
 Correctness is **tested, not assumed**: the project includes a 1,000,000-transfer stress test, a crash-recovery test, a reconciliation job that checks the books, and a benchmark of two locking strategies.
 
-> **Status: in progress.** Accounts, deposits, transfers, holds, reversals and statements work, with a choice of row or optimistic locking, and every movement is announced in Kafka through an outbox and turned into one notification. The books are checked every night. Everything can be tried in Swagger UI. Every request needs an API key, and clients can use only their own accounts. Repeating a request with the same key is safe. Each key can make a limited number of requests per minute. This README describes the finished project and doubles as the guide for building it. Progress is tracked in the [Build log](#build-log); results tables stay empty until they are measured.
+> **Status: in progress.** Accounts, deposits, transfers, holds, reversals and statements work, with a choice of row or optimistic locking, and every movement is announced in Kafka through an outbox and turned into one notification. The books are checked every night. Everything can be tried in Swagger UI. Every request needs an API key, and clients can use only their own accounts. Repeating a request with the same key is safe. Each key can make a limited number of requests per minute. A Grafana dashboard shows how the ledger is doing. This README describes the finished project and doubles as the guide for building it. Progress is tracked in the [Build log](#build-log); results tables stay empty until they are measured.
 
 ---
 
@@ -282,7 +282,7 @@ REST over JSON under `/api/v1`, with interactive docs at `/swagger-ui`. Every AP
 | 422 | `ACCOUNT_NOT_ACTIVE` | Account is frozen or closed |
 | 422 | `HOLD_NOT_ACTIVE` | Hold already captured, released or expired |
 | 429 | `RATE_LIMITED` | Too many requests for this API key |
-| 500 | `INTERNAL_ERROR` | A bug on our side; the details are only in the logs |
+| 500 | `INTERNAL_ERROR` | A bug on our side; the details are only in the logs, under the response's `X-Request-Id` |
 
 When fields are at fault, `errors` lists each one:
 
@@ -334,15 +334,15 @@ cp .env.example .env
 sed -i '' "s/^ADMIN_API_KEY=.*/ADMIN_API_KEY=$(openssl rand -hex 32)/" .env
 sed -i '' "s/^DEMO_API_KEY=.*/DEMO_API_KEY=$(openssl rand -hex 32)/" .env
 
-docker compose up -d --wait     # PostgreSQL and Kafka
+docker compose up -d --wait     # PostgreSQL, Kafka, Prometheus and Grafana
 ./mvnw spring-boot:run          # the app, on http://localhost:8080 (Ctrl+C to stop)
 ```
 
 Check it from another terminal: `curl localhost:8080/actuator/health` should report `"status":"UP"`. Then open Swagger UI at http://localhost:8080/swagger-ui to try the API in the browser: click **Authorize** and paste a key from `.env`.
 
-`docker compose down` stops both and keeps their data; adding `-v` deletes the data too. PostgreSQL reads the password only when it first creates its data, so after changing `DB_PASSWORD`, run `docker compose down -v`.
+`docker compose down` stops all four and keeps their data; adding `-v` deletes the data too. PostgreSQL reads the password only when it first creates its data, so after changing `DB_PASSWORD`, run `docker compose down -v`.
 
-*Planned:* `docker compose up` will also start the app, Prometheus and Grafana.
+*Planned:* `docker compose up` will also start the app.
 
 ### Configuration (`.env`)
 
@@ -371,6 +371,8 @@ LEDGER_EVENT_PUBLISHER=kafka
 KAFKA_BOOTSTRAP_SERVERS=localhost:9092
 # Optional: requests per minute for each API key
 LEDGER_RATE_LIMIT_PER_MINUTE=100
+# Optional: plain-text logs (empty) or one JSON object per line (logstash)
+LEDGER_LOG_FORMAT=
 ```
 
 ---
@@ -425,17 +427,20 @@ docker compose exec postgres psql -U ledger -d ledger -c "select * from notifica
 
 ### Monitoring
 
-The Grafana dashboard loads automatically in Docker Compose and turns red when reconciliation finds a mismatch.
+With the app and Docker Compose running, open the Grafana dashboard at http://localhost:3000. It loads by itself, needs no sign-in, and turns red when reconciliation finds a mismatch. Prometheus reads the app's metrics every 5 seconds, using the admin key from `.env`; its own page is http://localhost:9090. After changing that key, run `docker compose up -d` again.
 
 | Metric | Shows |
 |---|---|
-| `ledger_transfers_total` | Transfers, by result |
-| `ledger_transfer_latency_seconds` | Transfer latency |
+| `ledger_transfers_total` | Transfers, by result: posted, refused, conflict (given up after the last retry) or error |
+| `ledger_transfer_latency_seconds` | Time to handle a transfer, retries included |
 | `ledger_lock_retries_total` | Retries caused by lock conflicts |
 | `ledger_idempotent_replays_total` | Repeated requests answered from storage |
-| `ledger_outbox_lag_seconds` | Time from commit to publish |
+| `ledger_outbox_lag_seconds` | Time from the money movement to its event being sent |
+| `ledger_outbox_oldest_unsent_seconds` | Age of the oldest event still waiting; grows while Kafka is down |
 | `ledger_outbox_dead_letters_total` | Events that failed 10 times |
-| `ledger_reconciliation_mismatches` | Mismatches in the last run; 0 is healthy |
+| `ledger_reconciliation_mismatches` | Mismatches in the last run, also after a restart; 0 is healthy |
+
+**Logs:** every response has an `X-Request-Id` header, and every log line of that request carries the same ID and the client's ID. Callers can send their own `X-Request-Id`. Each request is logged as one line, without its body or API key. Logs are JSON, one object per line; only on a laptop are they plain text, unless `LEDGER_LOG_FORMAT=logstash` is set.
 
 ---
 
@@ -526,31 +531,26 @@ These apply to the finished design.
 
 ## Build log
 
-Work from top to bottom. A step is done when its "Done when" check passes. Every step adds its own tests, and all tests from earlier steps must still pass: run `./mvnw verify` before finishing. Then mark it ✅ and note anything learned, as well as any change to the sections above. The whole project is planned at about 5 weeks of part-time work.
+Work from top to bottom. A step is done when its "Done when" check passes. Every step adds its own tests, and all tests from earlier steps must still pass: run `./mvnw verify` before finishing. Then mark it ✅ and note anything learned, as well as any change to the sections above.
 
 | # | Component | Done when | Status |
 |---|---|---|---|
-| | **Week 1: ledger core** | | |
 | 1 | Project setup: Spring Boot app class, profiles, Docker Compose with PostgreSQL, `.gitignore`, `.env.example`, CI with secret scanning | The app starts, `/actuator/health` is up | ✅ Done: 11 tests |
 | 2 | Flyway schema for the core tables, and the External funding account | Migrations run on an empty database in Testcontainers | ✅ Done: 33 tests in total. Added `transaction_id` to `outbox_events`, so the database can refuse a second event |
 | 3 | Accounts, deposits and transfers with row locking; the outbox row is saved in the same transaction | Invariants 1–5 and 7 have passing tests; opposite transfers don't deadlock | ✅ Done: 64 tests in total. The concurrency tests were checked by breaking the locking on purpose: they fail without the row lock, and deadlock when accounts are locked in the wrong order |
 | 4 | Validation, error format and Swagger UI | Contract tests cover every endpoint and error code so far | ✅ Done: 105 tests in total |
-| | **Week 2: safe requests and features** | | |
 | 5 | API keys, roles and account ownership; first admin key from `ADMIN_API_KEY`; remove the temporary `LocalAccessConfig` | A client can't see or use another client's account or an admin route | ✅ Done: 124 tests in total |
 | 6 | Idempotent requests | 10 parallel copies of a request move money once; a changed body returns 409 | ✅ Done: 141 tests in total |
 | 7 | Holds with a destination account: create, capture, release, expiry job | Held money can't be spent; a partial capture releases the rest | ✅ Done: 167 tests in total. Added `hold_id` to `transactions`, so each hold can be traced and the database can refuse a second ending |
 | 8 | Reversals | A second reversal is refused, as is one the receiver can't cover or that involves a frozen account | ✅ Done: 178 tests in total |
 | 9 | Statements | Pages have no gaps or repeats while new entries arrive; running balances are right | ✅ Done: 200 tests in total. Added `balance_after_paise` to `entries`, so a page can be read without adding up the whole history. Also limited deposits and request size, and refused amounts sent as text |
-| | **Week 3: concurrency and events** | | |
 | 10 | Optimistic locking and the strategy setting | The same test suite passes with both strategies | ✅ Done: 209 tests in total (62 unit, 147 integration); the integration tests run once with each strategy |
 | 11 | Random-sequence tests and the 1,000,000-transfer stress test | Zero drift with both strategies | ✅ Done: 210 tests in total (62 unit, 148 integration), plus the stress test. Both new tests were checked by adding bugs on purpose: they found every one |
 | 12 | Outbox publisher: Kafka and in-process, retries, dead-letter topic | Events reach Kafka; with several workers, events with the same key stay in order and none is sent twice in normal operation | ✅ Done: 219 tests in total (63 unit, 156 integration). Also tried by hand with Kafka stopped and with the app killed: every event arrived. Added `next_attempt_at` and `dead_lettered_at` to `outbox_events` |
 | 13 | Notifications consumer and table, crash-recovery test | An event survives a crash and produces one notification | ✅ Done: 245 tests in total (83 unit, 162 integration). The crash test kills a real process; it fails if events are marked as sent before they are sent |
-| | **Week 4: checks and monitoring** | | |
 | 14 | Reconciliation: nightly, on demand, at startup if a run was missed; stored reports | A deliberately corrupted balance is reported and left unchanged; a missed run happens at startup | ✅ Done: 261 tests in total (87 unit, 174 integration). A run over 500,000 transfers took about 3 s |
 | 15 | Rate limiting | Going over the limit returns 429 with `Retry-After` | ✅ Done: 270 tests in total (91 unit, 179 integration). Also tried by hand: of 131 quick requests, exactly 100 got through |
-| 16 | Metrics, JSON logs with request IDs, Grafana dashboard | The dashboard loads by itself and shows every ledger metric | ⬜ To do |
-| | **Week 5: measure and publish** | | |
+| 16 | Metrics, JSON logs with request IDs, Grafana dashboard | The dashboard loads by itself and shows every ledger metric | ✅ Done: 285 tests in total (101 unit, 184 integration). One test compares the dashboard with the app's metrics, so neither can miss one. Also tried by hand: a corrupted balance turned the dashboard red. Added `ledger_outbox_oldest_unsent_seconds` |
 | 17 | k6 load tests for both strategies | The results tables hold real numbers and the hardware used | ⬜ To do |
 | 18 | Live demo on Render + Neon, with sample data | Anyone can make a transfer in Swagger UI with the demo key | ⬜ To do |
 | 19 | Decision records, licence, screenshots, demo GIF, final README | Everything in the checklist below is ticked | ⬜ To do |

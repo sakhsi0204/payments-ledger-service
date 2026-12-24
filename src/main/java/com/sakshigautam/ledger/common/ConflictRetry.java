@@ -1,5 +1,7 @@
 package com.sakshigautam.ledger.common;
 
+import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.MeterRegistry;
 import java.sql.SQLException;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.function.Supplier;
@@ -22,8 +24,11 @@ public class ConflictRetry {
     private static final String UNIQUE_VIOLATION = "23505";
 
     private final boolean optimistic;
+    private final Counter retries;
 
-    ConflictRetry(LedgerProperties settings) {
+    ConflictRetry(LedgerProperties settings, MeterRegistry metrics) {
+        this.retries = Counter.builder("ledger.lock.retries")
+                .description("Transactions tried again after a locking conflict").register(metrics);
         this.optimistic = settings.lockingStrategy() == LockingStrategy.OPTIMISTIC;
     }
 
@@ -50,6 +55,7 @@ public class ConflictRetry {
                     throw conflict;
                 }
             }
+            retries.increment();
             pause(retry);
         }
     }
