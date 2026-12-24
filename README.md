@@ -6,7 +6,7 @@ It is one Java / Spring Boot application with a PostgreSQL database. Every money
 
 Correctness is **tested, not assumed**: the project includes a 1,000,000-transfer stress test, a crash-recovery test, a reconciliation job that checks the books, and a benchmark of two locking strategies.
 
-> **Status: in progress.** The app starts and creates its core database tables; no money moves yet. This README describes the finished project and doubles as the guide for building it. Progress is tracked in the [Build log](#build-log); results tables stay empty until they are measured.
+> **Status: in progress.** Accounts, deposits and transfers work, with row locking and an outbox event for each movement. Until API keys arrive (step 5), the API is open in the `local` profile, on this computer only, and closed in every other profile. This README describes the finished project and doubles as the guide for building it. Progress is tracked in the [Build log](#build-log); results tables stay empty until they are measured.
 
 ---
 
@@ -188,7 +188,7 @@ Each one needs an automated test that proves it.
 ### Events
 
 - **Types:** `TransferPosted`, `TransferReversed`, `DepositPosted`, `HoldCreated`, `HoldCaptured`, `HoldReleased`.
-- **Payload:** event ID, type, transaction ID, account IDs, amount in paise, timestamp and schema version.
+- **Payload:** event ID, type, transaction ID, account IDs, amount in paise, timestamp and schema version. The event ID is the outbox row's ID, added when the event is published.
 - **Publishing:** workers claim rows with `FOR UPDATE SKIP LOCKED`, so several can run side by side.
 - **Ordering:** each event is keyed by the account the money leaves (for a deposit, the account that receives it). A worker takes an event only when no earlier unsent event has the same key, so events with the same key are sent in order. A transfer has one event, so order is not promised for the receiving account.
 - **Failures:** retries with exponential backoff. After 10 failed attempts the event goes to a dead-letter topic and an alert metric rises.
@@ -307,6 +307,9 @@ DB_URL=jdbc:postgresql://localhost:5432/ledger
 DB_USER=ledger
 DB_PASSWORD=change-me
 
+# Optional: the largest transfer; 100000000 paise = ₹10,00,000
+LEDGER_MAX_TRANSFER_PAISE=100000000
+
 # Planned; each is added to .env.example in the step that needs it
 # First admin key (only its hash is stored), and the client key for the sample accounts
 ADMIN_API_KEY=change-me
@@ -316,8 +319,6 @@ LEDGER_LOCKING_STRATEGY=row
 # kafka, or in-process for the live demo
 LEDGER_EVENT_PUBLISHER=kafka
 KAFKA_BOOTSTRAP_SERVERS=localhost:9092
-# 100000000 paise = ₹10,00,000
-LEDGER_MAX_TRANSFER_PAISE=100000000
 LEDGER_HOLD_EXPIRY_DAYS=7
 LEDGER_RATE_LIMIT_PER_MINUTE=100
 ```
@@ -458,11 +459,11 @@ Work from top to bottom. A step is done when its "Done when" check passes **and*
 |---|---|---|---|
 | | **Week 1: ledger core** | | |
 | 1 | Project setup: Spring Boot app class, profiles, Docker Compose with PostgreSQL, `.gitignore`, `.env.example`, CI with secret scanning | The app starts, `/actuator/health` is up, CI is green | ✅ Done: 11 tests; CI green |
-| 2 | Flyway schema for the core tables, and the External funding account | Migrations run on an empty database in Testcontainers | 🟡 Built, 33 tests pass in total; waiting for CI. Added `transaction_id` to `outbox_events`, so the database can refuse a second event |
-| 3 | Accounts, deposits and transfers with row locking; the outbox row is saved in the same transaction | Invariants 1–5 and 7 have passing tests; opposite transfers don't deadlock | ⬜ To do |
+| 2 | Flyway schema for the core tables, and the External funding account | Migrations run on an empty database in Testcontainers | ✅ Done: 33 tests in total; CI green. Added `transaction_id` to `outbox_events`, so the database can refuse a second event |
+| 3 | Accounts, deposits and transfers with row locking; the outbox row is saved in the same transaction | Invariants 1–5 and 7 have passing tests; opposite transfers don't deadlock | 🟡 Built, 64 tests pass in total; waiting for CI. The concurrency tests were checked by breaking the locking on purpose: they fail without the row lock, and deadlock when accounts are locked in the wrong order |
 | 4 | Validation, error format and Swagger UI | Contract tests cover every endpoint and error code so far | ⬜ To do |
 | | **Week 2: safe requests and features** | | |
-| 5 | API keys, roles and account ownership; first admin key from `ADMIN_API_KEY` | A client can't see or use another client's account or an admin route | ⬜ To do |
+| 5 | API keys, roles and account ownership; first admin key from `ADMIN_API_KEY`; remove the temporary `LocalAccessConfig` | A client can't see or use another client's account or an admin route | ⬜ To do |
 | 6 | Idempotent requests | 10 parallel copies of a request move money once; a changed body returns 409 | ⬜ To do |
 | 7 | Holds with a destination account: create, capture, release, expiry job | Held money can't be spent; a partial capture releases the rest | ⬜ To do |
 | 8 | Reversals | A second reversal is refused, as is one the receiver can't cover or that involves a frozen account | ⬜ To do |

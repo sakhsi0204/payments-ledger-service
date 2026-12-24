@@ -1,0 +1,69 @@
+package com.sakshigautam.ledger;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import com.sakshigautam.ledger.account.AccountService;
+import com.sakshigautam.ledger.transfer.TransferService;
+import java.util.UUID;
+import org.springframework.boot.test.context.TestComponent;
+import org.springframework.jdbc.core.JdbcTemplate;
+
+/** Shared helpers for integration tests: funded accounts, and one check of the ledger's invariants. */
+@TestComponent
+public class LedgerFixture {
+
+    private final JdbcTemplate jdbc;
+    private final AccountService accounts;
+    private final TransferService transfers;
+
+    LedgerFixture(JdbcTemplate jdbc, AccountService accounts, TransferService transfers) {
+        this.jdbc = jdbc;
+        this.accounts = accounts;
+        this.transfers = transfers;
+    }
+
+    public UUID client() {
+        UUID id = UUID.randomUUID();
+        jdbc.update("insert into api_clients (id, name, key_hash, role) values (?, 'Test', ?, 'CLIENT')",
+                id, (UUID.randomUUID().toString() + UUID.randomUUID()).replace("-", ""));
+        return id;
+    }
+
+    public UUID accountWith(long paise) {
+        UUID id = accounts.create(client(), "Test account").getId();
+        if (paise > 0) {
+            transfers.deposit(id, paise, null);
+        }
+        return id;
+    }
+
+    public long balance(UUID account) {
+        return jdbc.queryForObject("select balance_paise from accounts where id = ?", Long.class, account);
+    }
+
+    public long count(String table) {
+        return jdbc.queryForObject("select count(*) from " + table, Long.class);
+    }
+
+    /** Invariants 1-4 and 7 over the whole database, straight from the tables. Each query lists violations. */
+    public void assertInvariantsHold() {
+        none("1: every transaction has entries that sum to zero", """
+                select t.id from transactions t left join entries e on e.transaction_id = t.id
+                where t.type not in ('HOLD', 'RELEASE')
+                group by t.id having count(e.id) < 2 or sum(e.amount_paise) <> 0""");
+        none("2: all entries sum to zero",
+                "select sum(amount_paise) from entries having sum(amount_paise) <> 0");
+        none("3: each cached balance equals the sum of its entries", """
+                select a.id from accounts a left join entries e on e.account_id = a.id
+                group by a.id having a.balance_paise <> coalesce(sum(e.amount_paise), 0)""");
+        none("4: no customer account is below zero",
+                "select id from accounts where kind = 'CUSTOMER' and balance_paise - held_paise < 0");
+        none("7: every transaction has exactly one event", """
+                select t.id from transactions t left join outbox_events o on o.transaction_id = t.id
+                group by t.id having count(o.id) <> 1""");
+    }
+
+    private void none(String invariant, String violations) {
+        assertThat(jdbc.queryForList(violations)).as("Invariant " + invariant).isEmpty();
+    }
+}

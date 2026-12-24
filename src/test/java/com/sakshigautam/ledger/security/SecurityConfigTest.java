@@ -13,10 +13,14 @@ import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.assertj.MockMvcTester;
 
 /** The security rules alone: no database, no Docker. */
-@WebMvcTest
+@WebMvcTest(SecurityConfigTest.NoController.class)
 @ActiveProfiles("test")
 @Import(SecurityConfig.class)
 class SecurityConfigTest {
+
+    /** Keeps the real controllers, and the services they need, out of this test. */
+    static class NoController {
+    }
 
     @Autowired
     MockMvcTester mvc;

@@ -17,6 +17,16 @@ spring:
       ddl-auto: validate   # Flyway owns the schema; Hibernate only checks it
     properties:
       hibernate.jdbc.time_zone: UTC
+  mvc:
+    problemdetails:
+      enabled: true
+  jackson:
+    deserialization:
+      accept-float-as-int: false        # refuse 10.5 paise instead of cutting it to 10
+      fail-on-unknown-properties: true
+
+ledger:
+  max-transfer-paise: ${LEDGER_MAX_TRANSFER_PAISE:100000000}   # ₹10,00,000
 
 management:
   endpoints:

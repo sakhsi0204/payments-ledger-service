@@ -2,3 +2,7 @@
 spring:
   config:
     import: "optional:file:.env[.properties]"
+
+# Reachable from this computer only.
+server:
+  address: 127.0.0.1
