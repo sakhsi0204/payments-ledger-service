@@ -2,6 +2,9 @@ package com.sakshigautam.ledger.account;
 
 import com.sakshigautam.ledger.common.ErrorCode;
 import com.sakshigautam.ledger.common.LedgerException;
+import com.sakshigautam.ledger.common.LedgerProperties;
+import com.sakshigautam.ledger.common.LockingStrategy;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -14,19 +17,29 @@ import org.springframework.transaction.annotation.Transactional;
 /**
  * The only way to load accounts that are about to change. Everything a transaction needs is locked
  * in one call and one order, so two opposite transfers wait for each other instead of deadlocking.
+ *
+ * <p>With optimistic locking nothing is locked here. Instead, saving a changed account fails if its
+ * version is no longer the one read here, and ConflictRetry runs the transaction again. Callers follow
+ * the same rule for both strategies: load the accounts first, then read whatever depends on them.
  */
 @Component
 public class AccountLocks {
 
     private final AccountRepository accounts;
+    private final LockingStrategy strategy;
 
-    AccountLocks(AccountRepository accounts) {
+    AccountLocks(AccountRepository accounts, LedgerProperties settings) {
         this.accounts = accounts;
+        this.strategy = settings.lockingStrategy();
     }
 
     @Transactional(propagation = Propagation.MANDATORY)
     public Map<UUID, Account> lock(Set<UUID> ids) {
-        Map<UUID, Account> locked = accounts.lockInIdOrder(ids).stream()
+        List<Account> found = switch (strategy) {
+            case ROW -> accounts.lockInIdOrder(ids);
+            case OPTIMISTIC -> accounts.readInIdOrder(ids);
+        };
+        Map<UUID, Account> locked = found.stream()
                 .collect(Collectors.toMap(Account::getId, Function.identity()));
         for (UUID id : ids) {
             if (!locked.containsKey(id)) {

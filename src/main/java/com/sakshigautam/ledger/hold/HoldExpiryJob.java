@@ -1,5 +1,6 @@
 package com.sakshigautam.ledger.hold;
 
+import com.sakshigautam.ledger.common.ConflictRetry;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
@@ -19,9 +20,11 @@ class HoldExpiryJob {
     private static final Logger log = LoggerFactory.getLogger(HoldExpiryJob.class);
 
     private final HoldService holds;
+    private final ConflictRetry retry;
 
-    HoldExpiryJob(HoldService holds) {
+    HoldExpiryJob(HoldService holds, ConflictRetry retry) {
         this.holds = holds;
+        this.retry = retry;
     }
 
     @Scheduled(fixedDelay = 1, timeUnit = TimeUnit.MINUTES)
@@ -30,7 +33,11 @@ class HoldExpiryJob {
         int failed = 0;
         for (UUID id : due) {
             try {
-                holds.expire(id);   // each in its own transaction, so one failure doesn't stop the rest
+                // Each in its own transaction, so one failure doesn't stop the rest.
+                retry.run(() -> {
+                    holds.expire(id);
+                    return null;
+                });
             } catch (RuntimeException exception) {
                 failed++;
                 log.error("Could not release expired hold {}; the next run will try again", id, exception);

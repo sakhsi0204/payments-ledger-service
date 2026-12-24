@@ -7,6 +7,8 @@ import com.sakshigautam.ledger.IntegrationTest;
 import com.sakshigautam.ledger.LedgerFixture;
 import com.sakshigautam.ledger.LedgerFixture.Signed;
 import com.sakshigautam.ledger.account.AccountService;
+import com.sakshigautam.ledger.common.LedgerException;
+import com.sakshigautam.ledger.common.ErrorCode;
 import com.sakshigautam.ledger.security.ClientRole;
 import com.sakshigautam.ledger.transfer.TransferService;
 import java.util.List;
@@ -190,6 +192,18 @@ class IdempotencyIT {
         ResponseEntity<String> retry = idempotency.run(client, key, "test", "body", () -> "done");
         assertThat(retry.getBody()).isEqualTo("\"done\"");
         assertThat(retry.getHeaders().containsHeader("Idempotent-Replayed")).isFalse();
+    }
+
+    @Test
+    void afterAConflictTheSameKeyCanBeSentAgain() {
+        UUID client = ledger.customer.client().id();
+        assertThatThrownBy(() -> idempotency.run(client, key, "test", "body", () -> {
+            transfers.transfer(ledger.customer.client(), from, to, 100, null);
+            throw new LedgerException(ErrorCode.CONCURRENT_UPDATE, "busy");
+        })).hasMessage("busy");
+        assertThat(ledger.balance(to)).isZero();
+
+        assertThat(idempotency.run(client, key, "test", "body", () -> "done").getBody()).isEqualTo("\"done\"");
     }
 
     @Test

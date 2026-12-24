@@ -57,7 +57,7 @@ class ApiContractIT {
 
     @ParameterizedTest
     @CsvSource({
-        "GET,  /accounts/{id}", "POST, /accounts/{id}/freeze", "POST, /accounts/{id}/unfreeze",
+        "GET,  /accounts/{id}", "GET, /accounts/{id}/statement", "POST, /accounts/{id}/freeze", "POST, /accounts/{id}/unfreeze",
         "POST, /accounts/{id}/close", "GET, /transfers/{id}", "POST, /transfers/{id}/reverse",
         "POST, /holds/{id}/capture", "POST, /holds/{id}/release"
     })
@@ -88,6 +88,14 @@ class ApiContractIT {
     void aTransferCannotExceedTheLimitOfTenLakhRupees() {
         refused(send("POST", "/transfers", transfer(from, to, 100_000_001)), 400, "VALIDATION_FAILED");
         refused(send("POST", "/transfers", transfer(from, to, 100_000_000)), 422, "INSUFFICIENT_FUNDS");
+    }
+
+    @Test
+    void aDepositHasTheSameLimit() {
+        refused(send("POST", "/deposits", deposit(to, 100_000_001)), 400, "VALIDATION_FAILED");
+        refused(send("POST", "/deposits", deposit(to, Long.MAX_VALUE)), 400, "VALIDATION_FAILED");
+        assertThat(ledger.balance(to)).isZero();
+        assertThat(send("POST", "/deposits", deposit(to, 100_000_000))).hasStatus(201);
     }
 
     // Validation
@@ -123,7 +131,7 @@ class ApiContractIT {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"10.5", "1e2", "\"abc\"", "null", "-1", "0", "99999999999999999999", "true"})
+    @ValueSource(strings = {"10.5", "1e2", "\"abc\"", "\"500\"", "\"\"", "null", "-1", "0", "99999999999999999999", "true"})
     void amountsMustBePositiveWholePaise(String amount) {
         MvcTestResult result = send("POST", "/deposits",
                 "{\"accountId\": \"%s\", \"amountPaise\": %s}".formatted(to, amount));
@@ -136,6 +144,16 @@ class ApiContractIT {
     @ValueSource(strings = {"", "{", "[]", "null", "not json"})
     void theBodyMustBeAJsonObject(String json) {
         refused(send("POST", "/accounts", json), 400, "VALIDATION_FAILED");
+    }
+
+    @Test
+    void aBodyCanHaveAtMost64Kilobytes() {
+        String json = "{\"name\": \"Savings\"}";
+        String largest = " ".repeat(64 * 1024 - json.length()) + json;
+        assertThat(send("POST", "/accounts", largest)).hasStatus(201);
+        refused(send("POST", "/accounts", " " + largest), 413, "REQUEST_TOO_LARGE");
+        // Passes the limit in the middle of a value
+        refused(send("POST", "/accounts", "{\"name\": \"" + "a".repeat(70_000) + "\"}"), 413, "REQUEST_TOO_LARGE");
     }
 
     // Errors that come before any controller
@@ -165,7 +183,7 @@ class ApiContractIT {
     @Test
     void theDocsListExactlyTheEndpointsThatExist() {
         assertThat(operations().keySet()).containsExactlyInAnyOrder(
-                "post /api/v1/accounts", "get /api/v1/accounts/{id}", "post /api/v1/accounts/{id}/freeze",
+                "post /api/v1/accounts", "get /api/v1/accounts/{id}", "get /api/v1/accounts/{id}/statement", "post /api/v1/accounts/{id}/freeze",
                 "post /api/v1/accounts/{id}/unfreeze", "post /api/v1/accounts/{id}/close",
                 "post /api/v1/holds", "post /api/v1/holds/{id}/capture", "post /api/v1/holds/{id}/release",
                 "post /api/v1/transfers/{id}/reverse", "post /api/v1/deposits", "post /api/v1/transfers", "get /api/v1/transfers/{id}");
@@ -181,7 +199,7 @@ class ApiContractIT {
             assertThat(map(responses.get("401"))).as(name).containsEntry("description", "UNAUTHENTICATED");
             if (operation.get("parameters") instanceof List<?> parameters) {
                 assertThat(parameters).as(name + " must not show the signed-in client")
-                        .extracting(parameter -> map(parameter).get("name")).isSubsetOf("id", "Idempotency-Key");
+                        .extracting(parameter -> map(parameter).get("name")).isSubsetOf("id", "Idempotency-Key", "cursor", "limit", "from", "to");
             }
         });
         Map<String, Object> transfer = map(operations().get("post /api/v1/transfers").get("responses"));

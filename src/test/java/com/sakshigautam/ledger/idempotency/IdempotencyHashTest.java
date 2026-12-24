@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verifyNoInteractions;
 
+import com.sakshigautam.ledger.common.ConflictRetry;
 import com.sakshigautam.ledger.common.ErrorCode;
 import com.sakshigautam.ledger.common.LedgerException;
 import java.util.UUID;
@@ -21,7 +22,7 @@ class IdempotencyHashTest {
 
     private final IdempotencyKeys keys = mock();
     private final Idempotency idempotency =
-            new Idempotency(keys, mock(TransactionTemplate.class), JsonMapper.builder().build());
+            new Idempotency(keys, mock(TransactionTemplate.class), mock(ConflictRetry.class), JsonMapper.builder().build());
 
     @Test
     void theSameRequestHasTheSameHash() {

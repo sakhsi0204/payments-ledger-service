@@ -1,5 +1,6 @@
 package com.sakshigautam.ledger.idempotency;
 
+import com.sakshigautam.ledger.common.ConflictRetry;
 import com.sakshigautam.ledger.common.ErrorCode;
 import com.sakshigautam.ledger.common.ErrorHandler;
 import com.sakshigautam.ledger.common.LedgerException;
@@ -28,11 +29,13 @@ public class Idempotency {
 
     private final IdempotencyKeys keys;
     private final TransactionTemplate inTransaction;
+    private final ConflictRetry retry;
     private final JsonMapper json;
 
-    Idempotency(IdempotencyKeys keys, TransactionTemplate inTransaction, JsonMapper json) {
+    Idempotency(IdempotencyKeys keys, TransactionTemplate inTransaction, ConflictRetry retry, JsonMapper json) {
         this.keys = keys;
         this.inTransaction = inTransaction;
+        this.retry = retry;
         this.json = json;
     }
 
@@ -60,7 +63,8 @@ public class Idempotency {
             return runOnce(clientId, key, requestHash, () -> new StoredResponse(success.value(),
                     json.writeValueAsString(action.get())));
         } catch (LedgerException refusal) {
-            if (refusal.code() == ErrorCode.IDEMPOTENCY_KEY_REUSED) {
+            // Neither is a final answer to this request, so the key stays usable.
+            if (refusal.code() == ErrorCode.IDEMPOTENCY_KEY_REUSED || refusal.code() == ErrorCode.CONCURRENT_UPDATE) {
                 throw refusal;
             }
             // The refusal undid its transaction, key included, so it is stored in a new one. If a copy
@@ -72,7 +76,7 @@ public class Idempotency {
 
     private ResponseEntity<String> runOnce(UUID clientId, String key, String requestHash,
             Supplier<StoredResponse> action) {
-        return inTransaction.execute(status -> {
+        return retry.run(() -> inTransaction.execute(status -> {
             Optional<StoredResponse> stored = keys.claim(clientId, key, requestHash);
             if (stored.isPresent()) {
                 return stored.get().toResponse(true);
@@ -80,7 +84,7 @@ public class Idempotency {
             StoredResponse response = action.get();
             keys.store(clientId, key, response);
             return response.toResponse(false);
-        });
+        }));
     }
 
     String hash(String endpoint, Object request) {

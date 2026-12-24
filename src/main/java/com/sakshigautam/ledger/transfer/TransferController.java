@@ -2,6 +2,7 @@ package com.sakshigautam.ledger.transfer;
 
 import static com.sakshigautam.ledger.common.ErrorCode.ACCOUNT_NOT_ACTIVE;
 import static com.sakshigautam.ledger.common.ErrorCode.ALREADY_REVERSED;
+import static com.sakshigautam.ledger.common.ErrorCode.CONCURRENT_UPDATE;
 import static com.sakshigautam.ledger.common.ErrorCode.FORBIDDEN;
 import static com.sakshigautam.ledger.common.ErrorCode.IDEMPOTENCY_KEY_REUSED;
 import static com.sakshigautam.ledger.common.ErrorCode.INSUFFICIENT_FUNDS;
@@ -89,7 +90,7 @@ class TransferController {
 
     @Operation(summary = "Move money between two accounts")
     @FailsWith({VALIDATION_FAILED, UNAUTHENTICATED, FORBIDDEN, NOT_FOUND, IDEMPOTENCY_KEY_REUSED,
-            INSUFFICIENT_FUNDS, ACCOUNT_NOT_ACTIVE})
+            CONCURRENT_UPDATE, INSUFFICIENT_FUNDS, ACCOUNT_NOT_ACTIVE})
     @PostMapping("/transfers")
     @ApiResponse(responseCode = "201", content = @Content(schema = @Schema(implementation = TransferResponse.class)))
     ResponseEntity<String> transfer(@AuthenticationPrincipal CurrentClient client,
@@ -108,7 +109,7 @@ class TransferController {
 
     @Operation(summary = "Undo a transfer once by sending the money back (admin)")
     @FailsWith({VALIDATION_FAILED, UNAUTHENTICATED, FORBIDDEN, NOT_FOUND, IDEMPOTENCY_KEY_REUSED, ALREADY_REVERSED,
-            INSUFFICIENT_FUNDS, ACCOUNT_NOT_ACTIVE})
+            CONCURRENT_UPDATE, INSUFFICIENT_FUNDS, ACCOUNT_NOT_ACTIVE})
     @PostMapping("/transfers/{id}/reverse")
     @ApiResponse(responseCode = "201", content = @Content(schema = @Schema(implementation = ReversalResponse.class)))
     ResponseEntity<String> reverse(@AuthenticationPrincipal CurrentClient client, @PathVariable UUID id,
@@ -121,7 +122,7 @@ class TransferController {
 
     @Operation(summary = "Add money to an account from External funding (admin)")
     @FailsWith({VALIDATION_FAILED, UNAUTHENTICATED, FORBIDDEN, NOT_FOUND, IDEMPOTENCY_KEY_REUSED,
-            ACCOUNT_NOT_ACTIVE})
+            CONCURRENT_UPDATE, ACCOUNT_NOT_ACTIVE})
     @PostMapping("/deposits")
     @ApiResponse(responseCode = "201", content = @Content(schema = @Schema(implementation = DepositResponse.class)))
     ResponseEntity<String> deposit(@AuthenticationPrincipal CurrentClient client,

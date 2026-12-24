@@ -22,7 +22,8 @@ import org.springframework.transaction.annotation.Transactional;
 
 /**
  * Reserving money and what becomes of it. Every change to a hold happens while its account is
- * locked, and the hold is read only after that, so two requests can't both end the same hold.
+ * locked, and the hold is read only after that, so two requests can't both end the same hold. With
+ * optimistic locking the account's version does the same job, because ending a hold changes the account.
  */
 @Service
 public class HoldService {

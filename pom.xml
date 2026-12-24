@@ -142,10 +142,32 @@
 				<groupId>org.springframework.boot</groupId>
 				<artifactId>spring-boot-maven-plugin</artifactId>
 			</plugin>
-			<!-- Runs the integration tests (*IT) during "verify"; "test" runs only the fast unit tests. -->
+			<!-- Runs the integration tests (*IT) during "verify", once with each locking strategy;
+			     "test" runs only the fast unit tests. -->
 			<plugin>
 				<groupId>org.apache.maven.plugins</groupId>
 				<artifactId>maven-failsafe-plugin</artifactId>
+				<configuration>
+					<environmentVariables>
+						<LEDGER_LOCKING_STRATEGY>row</LEDGER_LOCKING_STRATEGY>
+					</environmentVariables>
+				</configuration>
+				<executions>
+					<execution>
+						<id>optimistic</id>
+						<goals>
+							<goal>integration-test</goal>
+							<goal>verify</goal>
+						</goals>
+						<configuration>
+							<environmentVariables>
+								<LEDGER_LOCKING_STRATEGY>optimistic</LEDGER_LOCKING_STRATEGY>
+							</environmentVariables>
+							<reportsDirectory>${project.build.directory}/failsafe-reports-optimistic</reportsDirectory>
+							<summaryFile>${project.build.directory}/failsafe-reports-optimistic/failsafe-summary.xml</summaryFile>
+						</configuration>
+					</execution>
+				</executions>
 			</plugin>
 			<plugin>
 				<groupId>org.jacoco</groupId>

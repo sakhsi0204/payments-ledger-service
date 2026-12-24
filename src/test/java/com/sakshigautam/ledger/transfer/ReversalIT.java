@@ -154,7 +154,7 @@ class ReversalIT {
                 running.add(pool.submit(() -> {
                     start.await();
                     try {
-                        transfers.reverse(transfer, null);
+                        ledger.settle(() -> transfers.reverse(transfer, null));
                         succeeded.incrementAndGet();
                     } catch (LedgerException exception) {
                         assertThat(exception.code()).isEqualTo(ErrorCode.ALREADY_REVERSED);

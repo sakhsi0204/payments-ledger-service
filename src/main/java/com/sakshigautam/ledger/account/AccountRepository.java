@@ -16,4 +16,8 @@ interface AccountRepository extends JpaRepository<Account, UUID> {
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select a from Account a where a.id in :ids order by a.id")
     List<Account> lockInIdOrder(Collection<UUID> ids);
+
+    /** Reads the accounts without locking them. The same order means updates can't deadlock either. */
+    @Query("select a from Account a where a.id in :ids order by a.id")
+    List<Account> readInIdOrder(Collection<UUID> ids);
 }

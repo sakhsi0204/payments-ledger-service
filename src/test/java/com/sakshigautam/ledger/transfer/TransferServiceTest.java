@@ -14,6 +14,7 @@ import com.sakshigautam.ledger.account.AccountService;
 import com.sakshigautam.ledger.common.ErrorCode;
 import com.sakshigautam.ledger.common.LedgerException;
 import com.sakshigautam.ledger.common.LedgerProperties;
+import com.sakshigautam.ledger.common.LockingStrategy;
 import com.sakshigautam.ledger.outbox.EventType;
 import com.sakshigautam.ledger.posting.PostingService;
 import com.sakshigautam.ledger.posting.TransactionType;
@@ -37,7 +38,7 @@ class TransferServiceTest {
     private final AccountLocks locks = mock();
     private final PostingService posting = mock();
     private final TransferService service = new TransferService(locks, mock(AccountService.class), posting,
-            new LedgerProperties(MAX, 7));
+            new LedgerProperties(MAX, 7, LockingStrategy.ROW));
 
     @ParameterizedTest
     @ValueSource(longs = {0, -1, Long.MIN_VALUE})

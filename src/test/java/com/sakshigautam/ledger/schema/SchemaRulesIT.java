@@ -149,7 +149,7 @@ class SchemaRulesIT {
     }
 
     private void insertEntry(UUID transaction, long amount) {
-        jdbc.update("insert into entries (transaction_id, account_id, amount_paise) values (?, ?, ?)",
+        jdbc.update("insert into entries (transaction_id, account_id, amount_paise, balance_after_paise) values (?, ?, ?, 0)",
                 transaction, account, amount);
     }
 

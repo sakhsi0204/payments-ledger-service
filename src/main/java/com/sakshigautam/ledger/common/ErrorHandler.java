@@ -15,6 +15,7 @@ import org.springframework.web.bind.ServletRequestBindingException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.context.request.WebRequest;
+import org.springframework.web.method.annotation.HandlerMethodValidationException;
 import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExceptionHandler;
 import org.springframework.web.servlet.resource.NoResourceFoundException;
@@ -56,9 +57,24 @@ public class ErrorHandler extends ResponseEntityExceptionHandler {
                 .toList());
     }
 
+    /** Invalid query parameters. */
+    @Override
+    protected ResponseEntity<Object> handleHandlerMethodValidationException(
+            HandlerMethodValidationException exception, HttpHeaders headers, HttpStatusCode status,
+            WebRequest request) {
+        return invalid("Some parameters are not valid", exception.getParameterValidationResults().stream()
+                .flatMap(result -> result.getResolvableErrors().stream().map(error -> new FieldProblem(
+                        result.getMethodParameter().getParameterName(), error.getDefaultMessage())))
+                .toList());
+    }
+
     @Override
     protected ResponseEntity<Object> handleHttpMessageNotReadable(HttpMessageNotReadableException exception,
             HttpHeaders headers, HttpStatusCode status, WebRequest request) {
+        // Too large: noticed while the JSON was being read, so it arrives wrapped in a JSON error.
+        if (exception.getMostSpecificCause() instanceof LedgerException refusal) {
+            return ResponseEntity.of(refused(refusal)).build();
+        }
         // DatabindException: valid JSON that doesn't fit the request. InputCoercionException: a number too big to store.
         if (exception.getCause() instanceof JacksonException cause && !cause.getPath().isEmpty()
                 && (cause instanceof DatabindException || cause instanceof InputCoercionException)) {

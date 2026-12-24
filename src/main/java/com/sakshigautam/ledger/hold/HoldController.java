@@ -1,6 +1,7 @@
 package com.sakshigautam.ledger.hold;
 
 import static com.sakshigautam.ledger.common.ErrorCode.ACCOUNT_NOT_ACTIVE;
+import static com.sakshigautam.ledger.common.ErrorCode.CONCURRENT_UPDATE;
 import static com.sakshigautam.ledger.common.ErrorCode.FORBIDDEN;
 import static com.sakshigautam.ledger.common.ErrorCode.HOLD_NOT_ACTIVE;
 import static com.sakshigautam.ledger.common.ErrorCode.IDEMPOTENCY_KEY_REUSED;
@@ -66,7 +67,7 @@ class HoldController {
 
     @Operation(summary = "Reserve money for a later payment to another account")
     @FailsWith({VALIDATION_FAILED, UNAUTHENTICATED, FORBIDDEN, NOT_FOUND, IDEMPOTENCY_KEY_REUSED,
-            INSUFFICIENT_FUNDS, ACCOUNT_NOT_ACTIVE})
+            CONCURRENT_UPDATE, INSUFFICIENT_FUNDS, ACCOUNT_NOT_ACTIVE})
     @PostMapping
     @ApiResponse(responseCode = "201", content = @Content(schema = @Schema(implementation = HoldResponse.class)))
     ResponseEntity<String> create(@AuthenticationPrincipal CurrentClient client,
@@ -78,7 +79,7 @@ class HoldController {
 
     @Operation(summary = "Charge all or part of a hold; the rest is released")
     @FailsWith({VALIDATION_FAILED, UNAUTHENTICATED, FORBIDDEN, NOT_FOUND, IDEMPOTENCY_KEY_REUSED,
-            HOLD_NOT_ACTIVE, ACCOUNT_NOT_ACTIVE})
+            CONCURRENT_UPDATE, HOLD_NOT_ACTIVE, ACCOUNT_NOT_ACTIVE})
     @PostMapping("/{id}/capture")
     @ApiResponse(responseCode = "200", content = @Content(schema = @Schema(implementation = HoldResponse.class)))
     ResponseEntity<String> capture(@AuthenticationPrincipal CurrentClient client, @PathVariable UUID id,
@@ -91,7 +92,8 @@ class HoldController {
     }
 
     @Operation(summary = "Cancel a hold")
-    @FailsWith({VALIDATION_FAILED, UNAUTHENTICATED, FORBIDDEN, NOT_FOUND, IDEMPOTENCY_KEY_REUSED, HOLD_NOT_ACTIVE})
+    @FailsWith({VALIDATION_FAILED, UNAUTHENTICATED, FORBIDDEN, NOT_FOUND, IDEMPOTENCY_KEY_REUSED,
+            CONCURRENT_UPDATE, HOLD_NOT_ACTIVE})
     @PostMapping("/{id}/release")
     @ApiResponse(responseCode = "200", content = @Content(schema = @Schema(implementation = HoldResponse.class)))
     ResponseEntity<String> release(@AuthenticationPrincipal CurrentClient client, @PathVariable UUID id,

@@ -1,5 +1,6 @@
 package com.sakshigautam.ledger.posting;
 
+import com.sakshigautam.ledger.account.Account;
 import jakarta.persistence.Entity;
 import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
@@ -22,15 +23,18 @@ class Entry {
     private UUID transactionId;
     private UUID accountId;
     private long amountPaise;
+    private long balanceAfterPaise;
     private Instant createdAt;
 
     protected Entry() {
     }
 
-    Entry(UUID transactionId, UUID accountId, long amountPaise, Instant createdAt) {
+    /** Create it right after applying the amount, so it records the resulting balance. */
+    Entry(UUID transactionId, Account account, long amountPaise, Instant createdAt) {
         this.transactionId = transactionId;
-        this.accountId = accountId;
+        this.accountId = account.getId();
         this.amountPaise = amountPaise;
+        this.balanceAfterPaise = account.getBalancePaise();
         this.createdAt = createdAt;
     }
 

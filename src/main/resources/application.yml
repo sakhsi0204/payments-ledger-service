@@ -17,7 +17,13 @@ spring:
       ddl-auto: validate   # Flyway owns the schema; Hibernate only checks it
     properties:
       hibernate.jdbc.time_zone: UTC
+  mvc:
+    formcontent:
+      filter:
+        enabled: false   # unused, and it would read whole form bodies before checking the API key
   jackson:
+    mapper:
+      allow-coercion-of-scalars: false  # refuse "500" (text) where a number is expected
     deserialization:
       accept-float-as-int: false        # refuse 10.5 paise instead of cutting it to 10
       fail-on-unknown-properties: true
@@ -33,6 +39,7 @@ springdoc:
 ledger:
   max-transfer-paise: ${LEDGER_MAX_TRANSFER_PAISE:100000000}   # ₹10,00,000
   hold-expiry-days: ${LEDGER_HOLD_EXPIRY_DAYS:7}
+  locking-strategy: ${LEDGER_LOCKING_STRATEGY:row}   # row or optimistic
 
 management:
   endpoints:

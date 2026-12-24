@@ -80,9 +80,28 @@ class ConcurrentTransferIT {
         ledger.assertInvariantsHold();
     }
 
+    /** One account takes part in 90% of the transfers, the worst case for either strategy. */
+    @Test
+    void aHotAccountStaysCorrect() throws Exception {
+        UUID hot = ledger.accountWith(100_000);
+        List<UUID> others = IntStream.range(0, 10).mapToObj(i -> ledger.accountWith(100_000)).toList();
+
+        int succeeded = runAtOnce(32, 20, (thread, i) -> {
+            UUID other = others.get(thread % 10);
+            if (i % 10 == 0) {
+                return transfer(other, others.get((thread + 1) % 10), 7);
+            }
+            return thread % 2 == 0 ? transfer(hot, other, 5) : transfer(other, hot, 3);
+        });
+
+        assertThat(succeeded).isEqualTo(32 * 20);
+        assertThat(ledger.balance(hot)).isEqualTo(100_000 + 16 * 18 * (3 - 5));
+        ledger.assertInvariantsHold();
+    }
+
     private boolean transfer(UUID from, UUID to, long amount) {
         try {
-            transfers.transfer(ledger.customer.client(), from, to, amount, null);
+            ledger.settle(() -> transfers.transfer(ledger.customer.client(), from, to, amount, null));
             return true;
         } catch (LedgerException exception) {
             assertThat(exception.code()).isEqualTo(ErrorCode.INSUFFICIENT_FUNDS);

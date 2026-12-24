@@ -209,10 +209,10 @@ class HoldIT {
             atOnce(12, thread -> {
                 try {
                     if (thread % 2 == 0) {
-                        holds.capture(ledger.customer.client(), id, 10L);
+                        ledger.settle(() -> holds.capture(ledger.customer.client(), id, 10L));
                         endings.add("CAPTURED");
                     } else {
-                        holds.release(ledger.customer.client(), id);
+                        ledger.settle(() -> holds.release(ledger.customer.client(), id));
                         endings.add("RELEASED");
                     }
                 } catch (LedgerException exception) {
@@ -230,9 +230,9 @@ class HoldIT {
         atOnce(40, thread -> {
             try {
                 if (thread % 2 == 0) {
-                    holds.create(ledger.customer.client(), guest, hotel, 100, null);
+                    ledger.settle(() -> holds.create(ledger.customer.client(), guest, hotel, 100, null));
                 } else {
-                    transfers.transfer(ledger.customer.client(), guest, hotel, 100, null);
+                    ledger.settle(() -> transfers.transfer(ledger.customer.client(), guest, hotel, 100, null));
                 }
                 taken.add(100L);
             } catch (LedgerException exception) {

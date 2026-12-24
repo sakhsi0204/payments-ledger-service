@@ -38,10 +38,7 @@ public class TransferService {
     @Transactional
     public PostedTransaction transfer(CurrentClient client, UUID fromId, UUID toId, long amountPaise,
             String reference) {
-        requirePositive(amountPaise);
-        if (amountPaise > limits.maxTransferPaise()) {
-            throw invalid("One transfer can move at most " + limits.maxTransferPaise() + " paise");
-        }
+        requireAllowed(amountPaise);
         if (fromId.equals(toId)) {
             throw invalid("An account can't transfer to itself");
         }
@@ -55,7 +52,7 @@ public class TransferService {
 
     @Transactional
     public PostedTransaction deposit(UUID accountId, long amountPaise, String reference) {
-        requirePositive(amountPaise);
+        requireAllowed(amountPaise);
         if (accountId.equals(Account.EXTERNAL_FUNDING)) {
             throw invalid("External funding can't receive a deposit");
         }
@@ -98,9 +95,9 @@ public class TransferService {
                 () -> new LedgerException(ErrorCode.NOT_FOUND, "Transfer " + id + " doesn't exist"));
     }
 
-    private static void requirePositive(long amountPaise) {
-        if (amountPaise <= 0) {
-            throw invalid("The amount must be more than zero");
+    private void requireAllowed(long amountPaise) {
+        if (amountPaise <= 0 || amountPaise > limits.maxTransferPaise()) {
+            throw invalid("The amount must be between 1 and " + limits.maxTransferPaise() + " paise");
         }
     }
 

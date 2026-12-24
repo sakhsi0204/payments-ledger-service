@@ -3,11 +3,15 @@ package com.sakshigautam.ledger;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.sakshigautam.ledger.account.AccountService;
+import com.sakshigautam.ledger.common.ConflictRetry;
+import com.sakshigautam.ledger.common.ErrorCode;
+import com.sakshigautam.ledger.common.LedgerException;
 import com.sakshigautam.ledger.security.ApiKeys;
 import com.sakshigautam.ledger.security.ClientRole;
 import com.sakshigautam.ledger.security.CurrentClient;
 import com.sakshigautam.ledger.transfer.TransferService;
 import java.util.UUID;
+import java.util.function.Supplier;
 import org.springframework.boot.test.context.TestComponent;
 import org.springframework.jdbc.core.JdbcTemplate;
 
@@ -26,8 +30,11 @@ public class LedgerFixture {
     private final JdbcTemplate jdbc;
     private final AccountService accounts;
     private final TransferService transfers;
+    private final ConflictRetry retry;
 
-    LedgerFixture(ApiKeys keys, JdbcTemplate jdbc, AccountService accounts, TransferService transfers) {
+    LedgerFixture(ApiKeys keys, JdbcTemplate jdbc, AccountService accounts, TransferService transfers,
+            ConflictRetry retry) {
+        this.retry = retry;
         this.jdbc = jdbc;
         this.accounts = accounts;
         this.transfers = transfers;
@@ -57,6 +64,22 @@ public class LedgerFixture {
         return id;
     }
 
+    /**
+     * Calls a service the way the API does, and like a patient client sends the request again when
+     * optimistic locking gives up. Concurrent tests use it to get a final answer with either strategy.
+     */
+    public <T> T settle(Supplier<T> request) {
+        while (true) {
+            try {
+                return retry.run(request);
+            } catch (LedgerException exception) {
+                if (exception.code() != ErrorCode.CONCURRENT_UPDATE) {
+                    throw exception;
+                }
+            }
+        }
+    }
+
     public long balance(UUID account) {
         return jdbc.queryForObject("select balance_paise from accounts where id = ?", Long.class, account);
     }
@@ -76,6 +99,10 @@ public class LedgerFixture {
         none("3: each cached balance equals the sum of its entries", """
                 select a.id from accounts a left join entries e on e.account_id = a.id
                 group by a.id having a.balance_paise <> coalesce(sum(e.amount_paise), 0)""");
+        none("each entry records the balance right after it", """
+                select id from (select id, balance_after_paise,
+                    sum(amount_paise) over (partition by account_id order by id) as balance from entries) e
+                where balance_after_paise <> balance""");
         none("4: no customer account is below zero",
                 "select id from accounts where kind = 'CUSTOMER' and balance_paise - held_paise < 0");
         none("each cached held amount equals the sum of the active holds", """

@@ -89,8 +89,8 @@ public class PostingService {
 
         Instant now = Instant.now().truncatedTo(ChronoUnit.MICROS);   // PostgreSQL's precision
         UUID id = transactions.save(new LedgerTransaction(type, reference, holdId, reversesId, now)).getId();
-        entries.save(new Entry(id, from.getId(), -amountPaise, now));
-        entries.save(new Entry(id, to.getId(), amountPaise, now));
+        entries.save(new Entry(id, from, -amountPaise, now));
+        entries.save(new Entry(id, to, amountPaise, now));
         outbox.add(new LedgerEvent(eventType, id, holdId, reversesId, List.of(from.getId(), to.getId()),
                 amountPaise, now), eventKey);
 

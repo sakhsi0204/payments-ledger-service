@@ -6,7 +6,7 @@ It is one Java / Spring Boot application with a PostgreSQL database. Every money
 
 Correctness is **tested, not assumed**: the project includes a 1,000,000-transfer stress test, a crash-recovery test, a reconciliation job that checks the books, and a benchmark of two locking strategies.
 
-> **Status: in progress.** Accounts, deposits, transfers, holds and reversals work, with row locking and an outbox event for each movement, and can be tried in Swagger UI. Every request needs an API key, and clients can use only their own accounts. Repeating a request with the same key is safe. This README describes the finished project and doubles as the guide for building it. Progress is tracked in the [Build log](#build-log); results tables stay empty until they are measured.
+> **Status: in progress.** Accounts, deposits, transfers, holds, reversals and statements work, with a choice of row or optimistic locking and an outbox event for each movement, and can be tried in Swagger UI. Every request needs an API key, and clients can use only their own accounts. Repeating a request with the same key is safe. This README describes the finished project and doubles as the guide for building it. Progress is tracked in the [Build log](#build-log); results tables stay empty until they are measured.
 
 ---
 
@@ -92,10 +92,11 @@ Planned layout; adjust it here if the code ends up different.
 ```
 project2/
 ├── src/main/java/com/sakshigautam/ledger/
-│   ├── account/          # accounts: create, freeze, close, statements
+│   ├── account/          # accounts: create, freeze, close; both locking strategies
+│   ├── statement/        # paginated statements with running balances
 │   ├── transfer/         # deposits, transfers, reversals
 │   ├── hold/             # holds, capture, release, expiry job
-│   ├── posting/          # ledger core: writes entries, both locking strategies
+│   ├── posting/          # ledger core: the only code that moves money
 │   ├── idempotency/      # stored responses for repeated requests
 │   ├── outbox/           # outbox rows, publisher (Kafka or in-process)
 │   ├── notification/     # event consumer, duplicate skipping
@@ -132,7 +133,7 @@ All amounts are whole **paise** stored as `bigint` (₹1 = 100 paise). No floati
 |---|---|---|
 | `accounts` | id (UUID), owner_client_id, name, kind (`CUSTOMER`, `SYSTEM`), status (`ACTIVE`, `FROZEN`, `CLOSED`), balance_paise, held_paise, version, created_at | One row per account; the balance is a cached total of its entries |
 | `transactions` | id, type (`DEPOSIT`, `TRANSFER`, `HOLD`, `CAPTURE`, `RELEASE`, `REVERSAL`), reference, reverses_id, hold_id, created_at | One row per money movement. `HOLD` and `RELEASE` only change the held amount, so they have no entries |
-| `entries` | id, transaction_id, account_id, amount_paise (negative = debit), created_at | The double-entry lines; each transaction's lines sum to zero |
+| `entries` | id, transaction_id, account_id, amount_paise (negative = debit), balance_after_paise, created_at | The double-entry lines; each transaction's lines sum to zero. `balance_after_paise` is the account's balance right after the entry |
 | `holds` | id, account_id, destination_account_id, amount_paise, captured_paise, status (`ACTIVE`, `CAPTURED`, `RELEASED`, `EXPIRED`), expires_at, created_at | Money reserved but not yet moved, and the account that receives it on capture |
 | `idempotency_keys` | client_id + key (unique), request_hash, response_status, response_body, expires_at | Stored results, so a retry gets the same answer; `response_body` is text, so a repeat is identical byte for byte |
 | `outbox_events` | id, transaction_id (unique), event_type, aggregate_id (the account used as the Kafka key), payload (jsonb), created_at, published_at, attempts | Events saved with the money movement |
@@ -172,11 +173,11 @@ Each one needs an automated test that proves it.
 
 ### Business rules
 
-- Amounts are positive whole paise. One transfer is at most ₹10,00,000 (configurable).
+- Amounts are positive whole paise. One transfer, deposit or hold is at most ₹10,00,000 (configurable).
 - An account can't transfer to itself. Frozen or closed accounts can't send or receive.
 - A hold names its destination account when it is created; a capture pays that account.
 - A hold can be captured only while active, for at most its amount and only once. A partial capture releases the rest.
-- The transfer limit applies to holds too. Only the owner of the held account can create, capture or release a hold.
+- Only the owner of the held account can create, capture or release a hold.
 - Holds expire after 7 days by default. A job releases them within a minute, and an expired hold can't be captured even before the job reaches it.
 - A frozen account can't create or capture holds, but its holds can still be released, because no money leaves it.
 - A transfer can be reversed once, and only if the receiving account still has the money available. Both accounts must be active, so a frozen account has to be unfrozen first. Only admins can reverse, and only transfers: not deposits, captures or other reversals.
@@ -193,8 +194,12 @@ Each one needs an automated test that proves it.
 ### Concurrency
 
 - Accounts are always locked in ascending ID order, so two opposite transfers can't deadlock.
-- **Row locking** uses `SELECT … FOR UPDATE`. **Optimistic locking** uses the `version` column and retries up to 3 times with backoff, then returns `CONCURRENT_UPDATE`.
-- Isolation level and retry behaviour are documented and tested, including on one "hot" account that most transfers hit.
+- `LEDGER_LOCKING_STRATEGY` chooses the strategy at startup: `row` (the default) or `optimistic`.
+- **Row locking** uses `SELECT … FOR UPDATE`: a second transfer on the same account waits for the first.
+- **Optimistic locking** reads without locking, and saves an account only if its `version` is unchanged. On a conflict the whole database transaction is undone and run again, up to 3 times, after a random pause of at most 10, 20, then 40 ms. After that the API returns `CONCURRENT_UPDATE`. Nothing was saved, so the same request can be sent again with the same key.
+- With either strategy, the accounts are loaded first, and hold and reversal state is read only after that. Any change to that state also changes an account, so a conflict can't go unnoticed.
+- Every deposit changes the External funding account, so with optimistic locking, deposits made at the same moment conflict with each other.
+- Transactions use PostgreSQL's default isolation level, `READ COMMITTED`: the row lock or the version check prevents lost updates. Both strategies are tested on one "hot" account that most transfers hit.
 
 ### Events
 
@@ -219,7 +224,7 @@ Each one needs an automated test that proves it.
 - Clients see and use only their own accounts. Both sides of a transfer can view it.
 - Admins can view every customer account and transfer, but can't send money from an account they don't own.
 - The default limit is 100 requests per minute per key; over it, the API returns 429 with `Retry-After`.
-- Every request body is validated, and unknown fields are rejected.
+- Every request body is validated and can have at most 64 KB. Unknown fields are rejected, and so are numbers sent as text.
 - Secrets come only from environment variables. `.env` is never committed, and the admin key is never published.
 
 ---
@@ -232,7 +237,7 @@ REST over JSON under `/api/v1`, with interactive docs at `/swagger-ui`. Every AP
 |---|---|---|---|
 | POST | `/accounts` | Create an account | Client |
 | GET | `/accounts/{id}` | Details, balance and available balance | Client (own), Admin |
-| GET | `/accounts/{id}/statement?cursor=&limit=&from=&to=` | Paginated entries with running balance | Client (own) |
+| GET | `/accounts/{id}/statement?cursor=&limit=&from=&to=` | Entries with running balance, newest first | Client (own), Admin |
 | POST | `/accounts/{id}/freeze`, `/unfreeze`, `/close` | Change account status | Admin |
 | POST | `/deposits` | Add money from External funding | Admin |
 | POST | `/transfers` | Move money between two accounts | Client |
@@ -243,6 +248,8 @@ REST over JSON under `/api/v1`, with interactive docs at `/swagger-ui`. Every AP
 | POST | `/holds/{id}/release` | Cancel a hold | Client |
 | POST | `/admin/reconciliation` | Run reconciliation now | Admin |
 | GET | `/admin/reconciliation/latest` | Latest reconciliation report | Admin |
+
+**Statement pages** hold 50 entries by default and at most 100 (`limit`). Pass the `nextCursor` of one page as the `cursor` of the next; it is `null` on the last page. `from` and `to` are dates such as `2027-01-31`, both included, in Indian time.
 
 `/actuator/health` is public and `/actuator/prometheus` is restricted; both sit outside `/api/v1`.
 
@@ -259,7 +266,8 @@ REST over JSON under `/api/v1`, with interactive docs at `/swagger-ui`. Every AP
 | 409 | `IDEMPOTENCY_KEY_REUSED` | Same key sent with a different request body |
 | 409 | `ALREADY_REVERSED` | Transfer was already reversed |
 | 409 | `BALANCE_NOT_ZERO` | Closing an account that still has money |
-| 409 | `CONCURRENT_UPDATE` | Optimistic locking ran out of retries; safe to send again with the same key |
+| 409 | `CONCURRENT_UPDATE` | Only with optimistic locking: it ran out of retries; safe to send again with the same key |
+| 413 | `REQUEST_TOO_LARGE` | The request body is over 64 KB |
 | 415 | `UNSUPPORTED_MEDIA_TYPE` | The request body isn't sent as JSON |
 | 422 | `INSUFFICIENT_FUNDS` | Available balance too low |
 | 422 | `ACCOUNT_NOT_ACTIVE` | Account is frozen or closed |
@@ -342,14 +350,14 @@ DB_PASSWORD=change-me
 ADMIN_API_KEY=
 DEMO_API_KEY=
 
-# Optional: the largest transfer; 100000000 paise = ₹10,00,000
+# Optional: the largest transfer, deposit or hold; 100000000 paise = ₹10,00,000
 LEDGER_MAX_TRANSFER_PAISE=100000000
 # Optional: days until a hold expires
 LEDGER_HOLD_EXPIRY_DAYS=7
+# Optional: how transfers on the same account are kept apart, row or optimistic
+LEDGER_LOCKING_STRATEGY=row
 
 # Planned; each is added to .env.example in the step that needs it
-# row or optimistic
-LEDGER_LOCKING_STRATEGY=row
 # kafka, or in-process for the live demo
 LEDGER_EVENT_PUBLISHER=kafka
 KAFKA_BOOTSTRAP_SERVERS=localhost:9092
@@ -416,7 +424,7 @@ The Grafana dashboard loads automatically in Docker Compose and turns red when r
 ./mvnw verify    # everything: unit tests, then integration tests on real containers
 ```
 
-Unit test classes end in `Test`, integration tests in `IT`. The coverage report is written to `target/site/jacoco/index.html`.
+Unit test classes end in `Test`, integration tests in `IT`. The integration tests run twice, once with each locking strategy. The coverage report is written to `target/site/jacoco/index.html`.
 
 | Test type | Tools | What it proves |
 |---|---|---|
@@ -502,9 +510,9 @@ Work from top to bottom. A step is done when its "Done when" check passes. Every
 | 6 | Idempotent requests | 10 parallel copies of a request move money once; a changed body returns 409 | ✅ Done: 141 tests in total |
 | 7 | Holds with a destination account: create, capture, release, expiry job | Held money can't be spent; a partial capture releases the rest | ✅ Done: 167 tests in total. Added `hold_id` to `transactions`, so each hold can be traced and the database can refuse a second ending |
 | 8 | Reversals | A second reversal is refused, as is one the receiver can't cover or that involves a frozen account | ✅ Done: 178 tests in total |
-| 9 | Statements | Pages have no gaps or repeats while new entries arrive; running balances are right | ⬜ To do |
+| 9 | Statements | Pages have no gaps or repeats while new entries arrive; running balances are right | ✅ Done: 200 tests in total. Added `balance_after_paise` to `entries`, so a page can be read without adding up the whole history. Also limited deposits and request size, and refused amounts sent as text |
 | | **Week 3: concurrency and events** | | |
-| 10 | Optimistic locking and the strategy setting | The same test suite passes with both strategies | ⬜ To do |
+| 10 | Optimistic locking and the strategy setting | The same test suite passes with both strategies | ✅ Done: 209 tests in total (62 unit, 147 integration); the integration tests run once with each strategy |
 | 11 | Random-sequence tests and the 1,000,000-transfer stress test | Zero drift with both strategies | ⬜ To do |
 | 12 | Outbox publisher: Kafka and in-process, retries, dead-letter topic | Events reach Kafka; with several workers, events with the same key stay in order and none is sent twice in normal operation | ⬜ To do |
 | 13 | Notifications consumer and table, crash-recovery test | An event survives a crash and produces one notification | ⬜ To do |
