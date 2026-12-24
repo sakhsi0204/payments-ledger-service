@@ -1,3 +1,21 @@
-# Live demo on Render, which chooses the port.
+# Live demo on Render, with the database on Neon.
 server:
-  port: ${PORT:8080}
+  port: ${PORT:8080}                     # Render chooses it
+  forward-headers-strategy: framework    # behind Render's proxy: makes Swagger UI use https
+
+spring:
+  datasource:
+    url: jdbc:postgresql://${DB_HOST}/${DB_NAME:neondb}
+    username: ${DB_USER:neondb_owner}
+    hikari:
+      maximum-pool-size: 5
+      data-source-properties:
+        sslmode: ${DB_SSL_MODE:verify-full}   # encrypted, and only with the real Neon
+        sslfactory: org.postgresql.ssl.DefaultJavaSSLFactory
+
+ledger:
+  event-publisher: in-process            # no Kafka here
+  outbox-poll: 1s                        # the free server is small
+
+springdoc:
+  pre-loading-enabled: true              # prepare the docs during start-up, not when the first visitor asks

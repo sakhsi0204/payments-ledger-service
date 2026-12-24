@@ -1,0 +1,7 @@
+# Only what the Dockerfile needs. .env in particular must never get into an image.
+*
+!.mvn
+!mvnw
+!pom.xml
+!src
+!docker

@@ -112,8 +112,10 @@ project2/
 ├── monitoring/           # Prometheus settings, Grafana dashboard (JSON)
 ├── docs/adr/             # decision records
 ├── .github/workflows/    # CI, plus a manual stress/load workflow
-├── docker-compose.yml    # app, PostgreSQL, Kafka, Prometheus, Grafana
-├── Dockerfile
+├── docker-compose.yml    # PostgreSQL, Kafka, Prometheus, Grafana
+├── Dockerfile            # the app, for the live demo
+├── docker/               # script that fills the start-up cache while the image is built
+├── render.yaml           # settings of the live demo on Render
 ├── pom.xml               # Java dependencies and build
 ├── mvnw, .mvn/           # Maven wrapper, no Maven install needed
 ├── requirements.txt      # command-line tools to install (Homebrew)
@@ -342,8 +344,6 @@ Check it from another terminal: `curl localhost:8080/actuator/health` should rep
 
 `docker compose down` stops all four and keeps their data; adding `-v` deletes the data too. PostgreSQL reads the password only when it first creates its data, so after changing `DB_PASSWORD`, run `docker compose down -v`.
 
-*Planned:* `docker compose up` will also start the app.
-
 ### Configuration (`.env`)
 
 The app uses the `local` profile and reads `.env` unless `SPRING_PROFILES_ACTIVE` says otherwise.
@@ -423,7 +423,19 @@ docker compose exec postgres psql -U ledger -d ledger -c "select * from notifica
 
 ### Live demo
 
-*Not deployed yet. The link and public demo key go here.* The free server sleeps after 15 minutes idle, so the first request can take up to a minute.
+*Not deployed yet; the link goes here.*
+
+The demo key is `public-demo-key-for-the-live-ledger`. It is public on purpose and opens only the demo client's accounts. Swagger UI there explains what to try and lists the sample accounts, whose balances are filled up again at every start. The money is pretend, and all visitors share the accounts, so don't enter real personal details.
+
+The free server sleeps after 15 minutes without visitors, so the first request after that takes a minute or more. The image contains a Java start-up cache, which halved the start-up time in a test with the same small limits.
+
+To deploy your own copy:
+
+1. **Neon:** create a project with PostgreSQL 18 in the Singapore region. Under **Connect**, turn **Connection pooling** off, because the database migrations need a direct connection. Note the host and the password.
+2. **Render:** choose **New > Blueprint** and this repository. It reads `render.yaml` and asks for `DB_HOST` and `DB_PASSWORD`; the admin key is created by Render and stays there.
+3. Open `/swagger-ui` at the address Render shows.
+
+If your Neon database or user has another name than `neondb` and `neondb_owner`, add `DB_NAME` or `DB_USER` in Render.
 
 ### Monitoring
 
@@ -563,7 +575,7 @@ Work from top to bottom. A step is done when its "Done when" check passes. Every
 | 15 | Rate limiting | Going over the limit returns 429 with `Retry-After` | ✅ Done: 270 tests in total (91 unit, 179 integration). Also tried by hand: of 131 quick requests, exactly 100 got through |
 | 16 | Metrics, JSON logs with request IDs, Grafana dashboard | The dashboard loads by itself and shows every ledger metric | ✅ Done: 285 tests in total (101 unit, 184 integration). One test compares the dashboard with the app's metrics, so neither can miss one. Also tried by hand: a corrupted balance turned the dashboard red. Added `ledger_outbox_oldest_unsent_seconds` |
 | 17 | k6 load tests for both strategies | The results tables hold real numbers and the hardware used | ✅ Done: over 500 transfers per second, but p95 missed its 50 ms target. Added a steady load, because 100 users at full speed can't show a normal response time. Still 285 tests in total |
-| 18 | Live demo on Render + Neon, with sample data | Anyone can make a transfer in Swagger UI with the demo key | ⬜ To do |
+| 18 | Live demo on Render + Neon, with sample data | Anyone can make a transfer in Swagger UI with the demo key | 🔧 Built and tested on a laptop: 287 tests in total (101 unit, 186 integration). Still to do: put it online |
 | 19 | Decision records, licence, screenshots, demo GIF, final README | Everything in the checklist below is ticked | ⬜ To do |
 
 ### Definition of done
