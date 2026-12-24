@@ -98,7 +98,7 @@ Java library versions live in [pom.xml](pom.xml); most are set by Spring Boot, s
 ## Project Structure
 
 ```
-project2/
+payments-ledger-service/
 ├── src/main/java/com/sakshigautam/ledger/
 │   ├── account/          # accounts: create, freeze, close; both locking strategies
 │   ├── statement/        # paginated statements with running balances
@@ -321,8 +321,8 @@ When fields are at fault, `errors` lists each one:
 ### Tools (macOS)
 
 ```bash
-git clone https://github.com/sakhsi0204/project2.git
-cd project2
+git clone https://github.com/sakhsi0204/payments-ledger-service.git
+cd payments-ledger-service
 brew install $(grep -v '^#' requirements.txt)   # Java 25, Docker tools, Colima, k6
 
 # Let macOS find Java 25, and Docker find Compose (no sudo needed)
