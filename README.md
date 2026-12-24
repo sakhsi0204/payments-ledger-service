@@ -25,7 +25,7 @@ Correctness is **tested, not assumed**: the project includes a 1,000,000-transfe
 - **Two locking strategies:** row locking or optimistic locking, chosen by one setting so both can be benchmarked.
 - **Security:** hashed API keys, client and admin roles, and a rate limit per key.
 - **Monitoring:** Prometheus metrics, a Grafana dashboard and structured JSON logs.
-- **Live demo:** Swagger UI with a public demo key and sample data.
+- **[Live demo](https://payments-ledger-q2kd.onrender.com/swagger-ui):** Swagger UI with a public demo key and sample data. The first visit can take a minute or more, because the free server sleeps when nobody uses it.
 
 **Out of scope:** real money, UPI or bank integration; KYC, sign-up and passwords; multiple currencies; a full web frontend (Swagger UI is the interface); microservices; a mobile app.
 
@@ -423,7 +423,7 @@ docker compose exec postgres psql -U ledger -d ledger -c "select * from notifica
 
 ### Live demo
 
-*Not deployed yet; the link goes here.*
+**https://payments-ledger-q2kd.onrender.com/swagger-ui**
 
 The demo key is `public-demo-key-for-the-live-ledger`. It is public on purpose and opens only the demo client's accounts. Swagger UI there explains what to try and lists the sample accounts, whose balances are filled up again at every start. The money is pretend, and all visitors share the accounts, so don't enter real personal details.
 
@@ -575,7 +575,7 @@ Work from top to bottom. A step is done when its "Done when" check passes. Every
 | 15 | Rate limiting | Going over the limit returns 429 with `Retry-After` | ✅ Done: 270 tests in total (91 unit, 179 integration). Also tried by hand: of 131 quick requests, exactly 100 got through |
 | 16 | Metrics, JSON logs with request IDs, Grafana dashboard | The dashboard loads by itself and shows every ledger metric | ✅ Done: 285 tests in total (101 unit, 184 integration). One test compares the dashboard with the app's metrics, so neither can miss one. Also tried by hand: a corrupted balance turned the dashboard red. Added `ledger_outbox_oldest_unsent_seconds` |
 | 17 | k6 load tests for both strategies | The results tables hold real numbers and the hardware used | ✅ Done: over 500 transfers per second, but p95 missed its 50 ms target. Added a steady load, because 100 users at full speed can't show a normal response time. Still 285 tests in total |
-| 18 | Live demo on Render + Neon, with sample data | Anyone can make a transfer in Swagger UI with the demo key | 🔧 Built and tested on a laptop: 287 tests in total (101 unit, 186 integration). Still to do: put it online |
+| 18 | Live demo on Render + Neon, with sample data | Anyone can make a transfer in Swagger UI with the demo key | ✅ Done: 287 tests in total (101 unit, 186 integration). Tried on the live server: a transfer sent twice moved the money once, and the demo key was refused on admin routes |
 | 19 | Decision records, licence, screenshots, demo GIF, final README | Everything in the checklist below is ticked | ⬜ To do |
 
 ### Definition of done
@@ -587,7 +587,7 @@ Work from top to bottom. A step is done when its "Done when" check passes. Every
 - [x] Reconciliation runs nightly and on demand, and stores its report
 - [x] Events reach Kafka locally, and the consumer skips duplicates
 - [ ] All tests pass, with coverage reported
-- [ ] The live demo works on Render + Neon with a public demo key
+- [x] The live demo works on Render + Neon with a public demo key
 - [x] The Grafana dashboard shows all ledger metrics during a load test
 - [ ] This README has the architecture diagram, real results, a dashboard screenshot and a demo GIF
 - [ ] Three decision records are written
