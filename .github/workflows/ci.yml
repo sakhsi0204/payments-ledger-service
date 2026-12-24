@@ -32,6 +32,7 @@ jobs:
           path: |
             target/surefire-reports/
             target/failsafe-reports/
+            target/failsafe-reports-optimistic/
             target/site/jacoco/
           if-no-files-found: ignore
 

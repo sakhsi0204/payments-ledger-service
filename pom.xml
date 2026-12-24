@@ -191,4 +191,25 @@
 		</plugins>
 	</build>
 
+	<profiles>
+		<!-- ./mvnw verify -Pstress: the million-transfer test instead of the integration tests,
+		     again once with each locking strategy. -->
+		<profile>
+			<id>stress</id>
+			<build>
+				<plugins>
+					<plugin>
+						<groupId>org.apache.maven.plugins</groupId>
+						<artifactId>maven-failsafe-plugin</artifactId>
+						<configuration>
+							<includes>
+								<include>**/*Stress.java</include>
+							</includes>
+						</configuration>
+					</plugin>
+				</plugins>
+			</build>
+		</profile>
+	</profiles>
+
 </project>

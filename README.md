@@ -78,7 +78,7 @@ The free live server has no Kafka, so a setting switches to an in-process publis
 - **Java 25** is the newest long-term-support release. Java 27 is newer but short-lived.
 - **Spring Boot 4.2** gets free updates until December 2027. Free support for 3.5, the last 3.x version, ended in June 2026.
 - **PostgreSQL 18** is supported until 2030 and is Neon's default, so local and live match. Version 19 is only a month old.
-- **Random-sequence tests use plain JUnit** with fixed, logged seeds. jqwik, the usual library, is in maintenance mode and targets JUnit 5, while Spring Boot 4.2 uses JUnit 6.
+- **Random-sequence tests use plain JUnit** with logged seeds, so a failed run can be repeated. jqwik, the usual library, is in maintenance mode and targets JUnit 5, while Spring Boot 4.2 uses JUnit 6.
 - **Colima** runs Docker containers without Docker Desktop and uses less memory.
 
 Java library versions live in [pom.xml](pom.xml); most are set by Spring Boot, so they are tested together. Command-line tools are in [requirements.txt](requirements.txt).
@@ -422,6 +422,8 @@ The Grafana dashboard loads automatically in Docker Compose and turns red when r
 ```bash
 ./mvnw test      # unit tests: fast, no Docker needed
 ./mvnw verify    # everything: unit tests, then integration tests on real containers
+./mvnw verify -Pstress                              # a million transfers with each locking strategy; about half an hour
+./mvnw verify -Pstress -Dstress.transfers=20000     # a short version of it
 ```
 
 Unit test classes end in `Test`, integration tests in `IT`. The integration tests run twice, once with each locking strategy. The coverage report is written to `target/site/jacoco/index.html`.
@@ -431,7 +433,7 @@ Unit test classes end in `Test`, integration tests in `IT`. The integration test
 | Unit | JUnit, AssertJ | Business rules: limits, holds, reversals, validation |
 | Integration | Testcontainers, Spring Boot Test | The full path from API to database to event, on real PostgreSQL and Kafka |
 | API contract | MockMvc | Every endpoint's status codes and error codes |
-| Random sequences | JUnit with logged seeds | Thousands of random operation sequences never break an invariant |
+| Random sequences | JUnit with logged seeds | Random sequences of requests, some sent twice, always match a simple in-memory model of the business rules, and never break an invariant. Each run tries 500 new sequences of 20 steps per locking strategy |
 | Concurrency stress | JUnit, 64 threads | Zero drift and no deadlocks with both locking strategies |
 | Idempotency | Parallel duplicate requests | One movement, identical responses, 409 for a changed body |
 | Crash recovery | Fault injected between commit and publish | The event is delivered after restart, with no duplicate notification |
@@ -439,20 +441,24 @@ Unit test classes end in `Test`, integration tests in `IT`. The integration test
 
 The coverage target is at least 80% on the ledger logic. The long stress and load tests are separate and started by hand.
 
+A failed random sequence prints its steps and its seed. To repeat it, run `./mvnw verify -Dit.test=RandomSequenceIT -Drandom.seed=<seed>`; `-Drandom.sequences=5000` makes a longer run.
+
 ---
 
 ## Results
 
-**Nothing has been measured yet.** Fill in the real numbers, whatever they are, along with the hardware used. Measure on a laptop with Docker; the live server is for trying the API, not for benchmarks.
+A dash means not measured yet. Fill in the real numbers, whatever they are, along with the hardware used. Measure on a laptop with Docker; the live server is for trying the API, not for benchmarks.
 
 ### Correctness
 
 | Test | Setup | Target | Result |
 |---|---|---|---|
-| Stress, row locking | 1,000,000 random transfers, 1,000 accounts, 64 threads | Zero drift, 0 mismatches | — |
-| Stress, optimistic locking | Same | Zero drift, 0 mismatches | — |
+| Stress, row locking | 1,000,000 random transfers, 1,000 accounts, 64 threads | Zero drift, 0 mismatches | ✅ Zero drift, 0 mismatches, no deadlocks; 269,373 other attempts refused for lack of money |
+| Stress, optimistic locking | Same | Zero drift, 0 mismatches | ✅ Zero drift, 0 mismatches, no deadlocks; 273,538 other attempts refused for lack of money, 1,560 requests sent again after `CONCURRENT_UPDATE` |
 | Duplicate requests | Each request sent 10 times with the same key | Money moves exactly once | — |
 | Crash recovery | App killed between commit and publish | Event published after restart, handled once | — |
+
+The stress runs used an Apple M1 laptop with 8 GB of memory, and PostgreSQL in a Docker VM with 4 CPUs and 4 GB. They took 682 s with row locking (1,465 transfers per second) and 834 s with optimistic locking (1,199 per second). These speeds are not a benchmark: the test calls the service directly, without HTTP, and its database doesn't wait for the disk.
 
 ### Performance
 
@@ -513,7 +519,7 @@ Work from top to bottom. A step is done when its "Done when" check passes. Every
 | 9 | Statements | Pages have no gaps or repeats while new entries arrive; running balances are right | ✅ Done: 200 tests in total. Added `balance_after_paise` to `entries`, so a page can be read without adding up the whole history. Also limited deposits and request size, and refused amounts sent as text |
 | | **Week 3: concurrency and events** | | |
 | 10 | Optimistic locking and the strategy setting | The same test suite passes with both strategies | ✅ Done: 209 tests in total (62 unit, 147 integration); the integration tests run once with each strategy |
-| 11 | Random-sequence tests and the 1,000,000-transfer stress test | Zero drift with both strategies | ⬜ To do |
+| 11 | Random-sequence tests and the 1,000,000-transfer stress test | Zero drift with both strategies | ✅ Done: 210 tests in total (62 unit, 148 integration), plus the stress test. Both new tests were checked by adding bugs on purpose: they found every one |
 | 12 | Outbox publisher: Kafka and in-process, retries, dead-letter topic | Events reach Kafka; with several workers, events with the same key stay in order and none is sent twice in normal operation | ⬜ To do |
 | 13 | Notifications consumer and table, crash-recovery test | An event survives a crash and produces one notification | ⬜ To do |
 | | **Week 4: checks and monitoring** | | |
@@ -529,7 +535,7 @@ Work from top to bottom. A step is done when its "Done when" check passes. Every
 
 - [ ] Every endpoint in the API table works and appears in Swagger UI
 - [ ] All seven invariants have passing tests
-- [ ] The 1,000,000-transfer stress test passes with zero drift for both locking strategies
+- [x] The 1,000,000-transfer stress test passes with zero drift for both locking strategies
 - [ ] Duplicate-request and crash-recovery tests pass
 - [ ] Reconciliation runs nightly and on demand, and stores its report
 - [ ] Events reach Kafka locally, and the consumer skips duplicates
