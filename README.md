@@ -6,7 +6,7 @@ It is one Java / Spring Boot application with a PostgreSQL database. Every money
 
 Correctness is **tested, not assumed**: the project includes a 1,000,000-transfer stress test, a crash-recovery test, a reconciliation job that checks the books, and a benchmark of two locking strategies.
 
-> **Status: in progress.** The app starts, connects to PostgreSQL and has a health check; no money moves yet. This README describes the finished project and doubles as the guide for building it. Progress is tracked in the [Build log](#build-log); results tables stay empty until they are measured.
+> **Status: in progress.** The app starts and creates its core database tables; no money moves yet. This README describes the finished project and doubles as the guide for building it. Progress is tracked in the [Build log](#build-log); results tables stay empty until they are measured.
 
 ---
 
@@ -135,11 +135,19 @@ All amounts are whole **paise** stored as `bigint` (₹1 = 100 paise). No floati
 | `entries` | id, transaction_id, account_id, amount_paise (negative = debit), created_at | The double-entry lines; each transaction's lines sum to zero |
 | `holds` | id, account_id, destination_account_id, amount_paise, captured_paise, status (`ACTIVE`, `CAPTURED`, `RELEASED`, `EXPIRED`), expires_at | Money reserved but not yet moved, and the account that receives it on capture |
 | `idempotency_keys` | client_id + key (unique), request_hash, response_status, response_body, expires_at | Stored results, so a retry gets the same answer |
-| `outbox_events` | id, event_type, aggregate_id (the account used as the Kafka key), payload (jsonb), created_at, published_at, attempts | Events saved with the money movement |
+| `outbox_events` | id, transaction_id (unique), event_type, aggregate_id (the account used as the Kafka key), payload (jsonb), created_at, published_at, attempts | Events saved with the money movement |
 | `processed_events` | event_id, consumer, processed_at | Lets a consumer skip events it has handled |
 | `notifications` | id, event_id (unique), account_id, message, created_at | One notification per event, written by the consumer |
 | `api_clients` | id, name, key_hash, role (`CLIENT`, `ADMIN`), rate_limit | API keys, stored only as hashes |
 | `reconciliation_runs` | id, started_at, finished_at, accounts_checked, mismatches, details (jsonb) | History of every reconciliation |
+
+The core tables (`api_clients`, `accounts`, `transactions`, `entries`, `outbox_events`) exist now. Each remaining table is added by a new Flyway migration in the build step that needs it. A migration that has been pushed is never edited; changes go in a new one.
+
+**The database enforces the key rules itself**, so a bug in the app can't quietly break them:
+- a customer's available balance can't go below zero, and an account holding money can't be closed
+- `entries` and `transactions` rows can't be updated or deleted
+- a transaction can be reversed only once, and has at most one outbox event
+- API keys can be stored only as SHA-256 hashes
 
 *External funding* is the only account allowed to go negative. It stands for money entering from outside, so the sum of all balances is always zero.
 
@@ -449,8 +457,8 @@ Work from top to bottom. A step is done when its "Done when" check passes **and*
 | # | Component | Done when | Status |
 |---|---|---|---|
 | | **Week 1: ledger core** | | |
-| 1 | Project setup: Spring Boot app class, profiles, Docker Compose with PostgreSQL, `.gitignore`, `.env.example`, CI with secret scanning | The app starts, `/actuator/health` is up, CI is green | 🟡 Built, 11 tests pass; waiting for the first CI run on GitHub |
-| 2 | Flyway schema for the core tables, and the External funding account | Migrations run on an empty database in Testcontainers | ⬜ To do |
+| 1 | Project setup: Spring Boot app class, profiles, Docker Compose with PostgreSQL, `.gitignore`, `.env.example`, CI with secret scanning | The app starts, `/actuator/health` is up, CI is green | ✅ Done: 11 tests; CI green |
+| 2 | Flyway schema for the core tables, and the External funding account | Migrations run on an empty database in Testcontainers | 🟡 Built, 33 tests pass in total; waiting for CI. Added `transaction_id` to `outbox_events`, so the database can refuse a second event |
 | 3 | Accounts, deposits and transfers with row locking; the outbox row is saved in the same transaction | Invariants 1–5 and 7 have passing tests; opposite transfers don't deadlock | ⬜ To do |
 | 4 | Validation, error format and Swagger UI | Contract tests cover every endpoint and error code so far | ⬜ To do |
 | | **Week 2: safe requests and features** | | |
