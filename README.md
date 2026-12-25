@@ -6,7 +6,7 @@ It is one Java / Spring Boot application with a PostgreSQL database. Every money
 
 Correctness is **tested, not assumed**: the project includes a 1,000,000-transfer stress test, a crash-recovery test, a reconciliation job that checks the books, and a benchmark of two locking strategies.
 
-**[Try the live demo](https://payments-ledger-q2kd.onrender.com)** with pretend money. The first visit can take a minute or more, because the free server sleeps when nobody uses it.
+**[Try the live demo](#live-demo)** with pretend money. The first visit can take a minute or more, because the free server sleeps when nobody uses it.
 
 ![A transfer travels through the ledger's five steps and arrives. Sending the same request again turns back at the first step, and a transfer that is too large stops at the balance check.](docs/images/transfer.gif)
 
